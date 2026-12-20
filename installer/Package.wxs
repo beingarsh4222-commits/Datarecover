@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ARSH SSD RECOVERY PRO - Windows 11 x64 installer (WiX Toolset v5).
+  The application is published self-contained (the .NET runtime is bundled)
+  and the native engine is statically linked against the C runtime, so the
+  installer has no external prerequisites. SQLite comes from Windows itself
+  (winsqlite3.dll).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="ARSH SSD Recovery Pro"
+           Manufacturer="ARSH"
+           Version="1.0.0.0"
+           UpgradeCode="{0B2A6C41-58E7-4E5B-A7F3-6D2C9E1B4A30}"
+           Scope="perMachine"
+           Compressed="yes"
+           InstallerVersion="500">
+
+    <SummaryInformation Description="ARSH SSD Recovery Pro installer" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Windows 10/11 x64 only. -->
+    <Launch Condition="Installed OR VersionNT64" Message="ARSH SSD Recovery Pro requires 64-bit Windows 10 or Windows 11." />
+
+    <Icon Id="AppIcon" SourceFile="..\app\src\ArshRecovery.App\Assets\arsh.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ARSH SSD Recovery Pro" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="ARSH SSD Recovery Pro" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main" Title="ARSH SSD Recovery Pro" Level="1" AllowAbsent="no">
+      <!-- Everything produced by `dotnet publish` (self-contained) plus ArshEngine.dll. -->
+      <Files Directory="INSTALLFOLDER" Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\**\*.pdb" />
+      </Files>
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <DirectoryRef Id="AppMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="{7C1E2D3F-4A5B-4C6D-8E9F-0A1B2C3D4E51}">
+        <Shortcut Id="AppStartShortcut" Name="ARSH SSD Recovery Pro" Description="Recover deleted files from SSDs and disks"
+                  Target="[INSTALLFOLDER]ArshSSDRecoveryPro.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKLM" Key="Software\ARSH\SSDRecoveryPro" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="{8D2F3E40-5B6C-4D7E-9FA0-1B2C3D4E5F62}">
+        <Shortcut Id="AppDesktopShortcut" Name="ARSH SSD Recovery Pro" Target="[INSTALLFOLDER]ArshSSDRecoveryPro.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RegistryValue Root="HKLM" Key="Software\ARSH\SSDRecoveryPro" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+  </Package>
+</Wix>
