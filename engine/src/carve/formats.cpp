@@ -159,7 +159,7 @@ Validation v_gif(BufferedSource& s, uint64_t max) {
     const uint8_t* p = s.peek(0, 13);
     if (!p || !(std::memcmp(p, "GIF87a", 6) == 0 || std::memcmp(p, "GIF89a", 6) == 0)) return mismatch(T, "no GIF header");
     uint64_t pos = 13;
-    if (p[10] & 0x80) pos += 3ull * (1u << ((p[10] & 7) + 1));
+    if (p[10] & 0x80) pos += 3ull * (1ull << ((p[10] & 7) + 1));
     int images = 0;
     auto skip_sub = [&](uint64_t& q) -> bool {
         for (int g = 0; g < 10000000; ++g) {
@@ -184,7 +184,7 @@ Validation v_gif(BufferedSource& s, uint64_t max) {
             const uint8_t* d = s.peek(pos, 10);
             if (!d) return truncated(T, pos, "image descriptor truncated");
             pos += 10;
-            if (d[9] & 0x80) pos += 3ull * (1u << ((d[9] & 7) + 1));
+            if (d[9] & 0x80) pos += 3ull * (1ull << ((d[9] & 7) + 1));
             pos += 1;
             if (!skip_sub(pos)) return truncated(T, std::min(pos, max), "image data truncated");
             ++images;
