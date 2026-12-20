@@ -1,0 +1,6 @@
+# Test fixtures and samples are binary: never convert line endings,
+# otherwise byte offsets inside the files (e.g. PDF xref tables) change.
+engine/tests/fixtures/** binary
+*.afx binary
+*.ico binary
+*.png binary
