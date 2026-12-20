@@ -57,7 +57,8 @@ public class DestinationValidatorTests
     public void AcceptsDifferentDiskWithSpace()
     {
         var p = new Probe { Root = OperatingSystem.IsWindows() ? "F:\\" : "/mnt/f/" };
-        var r = new DestinationValidator(p).Validate(Dest, [OperatingSystem.IsWindows() ? "E:\\" : "/mnt/x/"], null, 1000);
+        string dest = OperatingSystem.IsWindows() ? "F:\\Recovered" : "/mnt/f/Recovered";
+        var r = new DestinationValidator(p).Validate(dest, [OperatingSystem.IsWindows() ? "E:\\" : "/mnt/e/"], null, 1000);
         Assert.Equal(DestinationStatus.Ok, r.Status);
     }
 
@@ -184,8 +185,9 @@ public class PreviewTests
         string hex = Core.Services.PreviewService.HexDump(bytes, 1024);
         Assert.StartsWith("00000000  41 42 01 07", hex);
         string txt = Core.Services.PreviewService.SafeText(bytes, 100);
-        Assert.DoesNotContain("\u0007", txt);
-        Assert.Contains("\n", txt);
+        // Ordinal checks: culture-aware string search ignores control characters.
+        Assert.False(txt.Contains('\u0007'), "control character must be removed");
+        Assert.True(txt.Contains('\n'), "newline must be kept");
         Assert.Equal(PreviewKind.Image, Core.Services.PreviewService.KindFor("JPG"));
         // A truncated image is shown as hex, never handed to a decoder partially.
         Assert.Equal(PreviewKind.Hex, Core.Services.PreviewService.Build("png", new byte[10], 1000).Kind);
