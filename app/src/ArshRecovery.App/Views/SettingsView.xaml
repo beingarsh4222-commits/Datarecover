@@ -1,0 +1,52 @@
+<UserControl x:Class="ArshRecovery.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <StackPanel MaxWidth="900" HorizontalAlignment="Left">
+            <TextBlock Style="{StaticResource H1}" Text="Settings" />
+            <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,16" Text="{Binding DataFolder, StringFormat='Settings, history and scan sessions are stored in {0}'}" />
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Recovery" />
+                    <Label Content="Default destination folder" />
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Browse..." Command="{Binding BrowseCommand}" Margin="8,0,0,0" />
+                        <TextBox Text="{Binding DefaultDestination, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+                    <CheckBox Content="Keep original folder structure" IsChecked="{Binding KeepFolderStructure}" Margin="0,12,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Scanning" />
+                    <CheckBox Content="Check deleted files during Quick Scan (detects TRIM-zeroed and overwritten data)" IsChecked="{Binding QuickVerifyDuringScan}" />
+                    <CheckBox Content="Also list existing (not deleted) files" IsChecked="{Binding ShowLiveFiles}" />
+                    <CheckBox Content="Include plain text in Deep Scan (low confidence, many false positives)" IsChecked="{Binding DeepScanIncludeText}" />
+                    <Label Content="Deep Scan alignment (bytes)" Margin="0,10,0,4" />
+                    <ComboBox ItemsSource="{Binding AlignmentOptions}" SelectedItem="{Binding DeepScanAlignment}" HorizontalAlignment="Left" />
+                    <Label Content="Preview size limit (KB)" Margin="0,10,0,4" />
+                    <TextBox Width="140" HorizontalAlignment="Left" Text="{Binding PreviewMaxKb, UpdateSourceTrigger=LostFocus}" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Imaging" />
+                    <Label Content="Block size (KB)" />
+                    <TextBox Width="140" HorizontalAlignment="Left" Text="{Binding ImageBlockSizeKb, UpdateSourceTrigger=LostFocus}" />
+                    <Label Content="Retries per unreadable sector" Margin="0,10,0,4" />
+                    <TextBox Width="140" HorizontalAlignment="Left" Text="{Binding ImageRetries, UpdateSourceTrigger=LostFocus}" />
+                </StackPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal">
+                <Button Style="{StaticResource PrimaryButton}" Content="Save settings" Command="{Binding SaveCommand}" />
+                <Button Content="Reset to defaults" Command="{Binding ResetCommand}" />
+                <TextBlock Text="{Binding SavedMessage}" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

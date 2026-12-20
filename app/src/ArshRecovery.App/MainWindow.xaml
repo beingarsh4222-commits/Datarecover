@@ -1,0 +1,68 @@
+<Window x:Class="ArshRecovery.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ARSH SSD RECOVERY PRO" Width="1280" Height="800" MinWidth="1024" MinHeight="660"
+        Background="{StaticResource BackgroundBrush}" WindowStartupLocation="CenterScreen"
+        Icon="pack://application:,,,/Assets/arsh.ico">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="248" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Margin="20,22,20,18">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="pack://application:,,,/Assets/arsh_logo.png" Width="34" Height="34" Margin="0,0,10,0" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="ARSH" FontSize="18" FontWeight="Bold" Foreground="{StaticResource OrangeBrush}" />
+                            <TextBlock Text="SSD RECOVERY PRO" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+
+                <Border DockPanel.Dock="Bottom" Margin="14,8,14,16" Padding="12" CornerRadius="8" Background="{StaticResource CardBrush}">
+                    <StackPanel>
+                        <TextBlock Text="SOURCE" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Text="{Binding Session.SourceTitle}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" ToolTip="{Binding Session.SourceTitle}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding Session.HasSource, Converter={StaticResource BoolToVis}}">
+                            <Ellipse Width="8" Height="8" Fill="{StaticResource GreenBrush}" Margin="0,0,6,0" />
+                            <TextBlock Text="Read-only" FontSize="11" Foreground="{StaticResource GreenBrush}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Visibility="{Binding Session.SourceLost, Converter={StaticResource BoolToVis}}">
+                            <Ellipse Width="8" Height="8" Fill="{StaticResource RedBrush}" Margin="0,0,6,0" />
+                            <TextBlock Text="Disconnected" FontSize="11" Foreground="{StaticResource RedBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <ListBox ItemsSource="{Binding Pages}" SelectedItem="{Binding CurrentPage, Mode=TwoWay}"
+                         ItemContainerStyle="{StaticResource NavItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Icon}" Text="{Binding Icon}" Width="26" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
+                                <TextBlock Text="{Binding Title}" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <!-- Content -->
+        <DockPanel Grid.Column="1">
+            <Border DockPanel.Dock="Bottom" Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="16,6">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource MutedBrush}" FontSize="11">
+                        <Run Text="v" /><Run Text="{Binding AppVersion, Mode=OneWay}" />
+                    </TextBlock>
+                    <TextBlock Text="{Binding Session.Status}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Border>
+            <ContentControl Content="{Binding CurrentPage}" Focusable="False" />
+        </DockPanel>
+    </Grid>
+</Window>

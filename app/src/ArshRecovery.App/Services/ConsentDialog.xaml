@@ -1,0 +1,29 @@
+<Window x:Class="ArshRecovery.App.Services.ConsentDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Physical disk access" Width="560" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource BackgroundBrush}" ShowInTaskbar="False">
+    <Border Style="{StaticResource Card}" Margin="16">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE72E;" FontSize="22" Foreground="{StaticResource OrangeBrush}" Margin="0,0,10,0" />
+                <TextBlock Style="{StaticResource H2}" Text="Allow read-only access to this disk?" Margin="0" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock x:Name="DiskText" Style="{StaticResource Body}" FontWeight="SemiBold" Margin="0,0,0,10" />
+            <TextBlock Style="{StaticResource Body}" Margin="0,0,0,8"
+                       Text="ARSH SSD Recovery Pro will open the disk strictly read-only. Nothing is written to the disk: no repair, no formatting, no initialization and no mounting." />
+            <TextBlock Style="{StaticResource Body}" Margin="0,0,0,8"
+                       Text="Recovered files must be saved to a different physical disk. The app refuses destinations on the same disk." />
+            <Border x:Name="SystemWarning" Style="{StaticResource WarningCard}" Visibility="Collapsed" Padding="12" Margin="0,4,0,8">
+                <TextBlock Style="{StaticResource Body}"
+                           Text="This is the system disk. Windows writes to it continuously, which may overwrite deleted data. For best results, shut down and scan the disk from another computer." />
+            </Border>
+            <CheckBox x:Name="Understand" Margin="0,8,0,16" Content="I own this disk (or am authorised to access it) and consent to read-only access." />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel" IsCancel="True" Click="OnCancel" />
+                <Button Content="Allow read-only access" Style="{StaticResource PrimaryButton}" Margin="0"
+                        IsEnabled="{Binding IsChecked, ElementName=Understand}" Click="OnAllow" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

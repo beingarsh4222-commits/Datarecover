@@ -1,0 +1,57 @@
+<UserControl x:Class="ArshRecovery.App.Views.DiskImagingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <StackPanel MaxWidth="1000" HorizontalAlignment="Left">
+            <TextBlock Style="{StaticResource H1}" Text="Disk Imaging" />
+            <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,16"
+                       Text="Copies the source sector by sector into an image file on another disk. Unreadable sectors are retried, zero-filled and logged. Imaging can be paused and resumed, and the image is protected with a SHA-256 hash." />
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Image file" />
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Browse..." Command="{Binding BrowseCommand}" Margin="8,0,0,0" />
+                        <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <StackPanel Margin="0,0,24,0">
+                            <Label Content="Block size (KB)" />
+                            <TextBox Width="120" Text="{Binding BlockSizeKb, UpdateSourceTrigger=LostFocus}" />
+                        </StackPanel>
+                        <StackPanel>
+                            <Label Content="Retries per bad sector" />
+                            <TextBox Width="120" Text="{Binding Retries, UpdateSourceTrigger=LostFocus}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Progress, Converter={StaticResource Percent}}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <ProgressBar Value="{Binding Progress, Mode=OneWay}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBlock Text="Speed: " Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Text="{Binding Speed}" Margin="0,0,24,0" />
+                        <TextBlock Text="Remaining: " Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Text="{Binding Eta}" Margin="0,0,24,0" />
+                        <TextBlock Text="{Binding BadSectorText}" Foreground="{StaticResource YellowBrush}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding LastResult.Log, StringFormat='Log: {0}'}" Style="{StaticResource Muted}" Margin="0,8,0,0"
+                               Visibility="{Binding LastResult, Converter={StaticResource NullToVis}}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <Button Style="{StaticResource PrimaryButton}" Content="Start / Resume" Command="{Binding StartCommand}" />
+                        <Button Content="Pause" Command="{Binding PauseCommand}" />
+                        <Button Content="Verify image (SHA-256)" Command="{Binding VerifyCommand}" />
+                        <Button Style="{StaticResource SuccessButton}" Content="Recover from this image" Command="{Binding OpenImageCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

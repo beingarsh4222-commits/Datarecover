@@ -1,0 +1,57 @@
+<UserControl x:Class="ArshRecovery.App.Views.DriveSelectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Style="{StaticResource H1}" Text="Drive Selection" />
+            <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,16"
+                       Text="Select the disk that contained the deleted files. Disks are opened read-only after your explicit confirmation." />
+        </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource WarningCard}" Padding="14,10" Visibility="{Binding IsElevated, Converter={StaticResource InverseBoolToVis}}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Restart as administrator" Command="{Binding ElevateCommand}" Margin="0" />
+                <TextBlock Style="{StaticResource Body}" VerticalAlignment="Center"
+                           Text="Reading physical disks requires administrator rights. Disk images can be opened without them." />
+            </DockPanel>
+        </Border>
+
+        <ContentControl Grid.Row="2" Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
+
+        <DataGrid Grid.Row="3" ItemsSource="{Binding Disks}" SelectedItem="{Binding SelectedDisk, Mode=TwoWay}" IsReadOnly="True"
+                  MouseDoubleClick="OnDoubleClick">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="" Width="40">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xEDA2;" Foreground="{StaticResource OrangeBrush}" HorizontalAlignment="Center" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Disk" Binding="{Binding Name}" Width="2*" />
+                <DataGridTextColumn Header="Device" Binding="{Binding Path}" Width="1.4*" />
+                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="90" />
+                <DataGridTextColumn Header="Interface" Binding="{Binding Bus}" Width="90" />
+                <DataGridTextColumn Header="Type" Binding="{Binding Kind}" Width="1.3*" />
+                <DataGridTextColumn Header="Volumes" Binding="{Binding Volumes}" Width="1.6*" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DockPanel Grid.Row="4" Margin="0,14,0,0">
+            <CheckBox DockPanel.Dock="Left" Content="Show system disk" IsChecked="{Binding ShowSystemDisks}" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Refresh" Command="{Binding RefreshCommand}" />
+                <Button Content="Close source" Command="{Binding CloseSourceCommand}" />
+                <Button Content="Open disk image..." Command="{Binding OpenImageCommand}" />
+                <Button Style="{StaticResource PrimaryButton}" Content="Open selected disk (read-only)" Command="{Binding OpenDiskCommand}" Margin="0" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</UserControl>

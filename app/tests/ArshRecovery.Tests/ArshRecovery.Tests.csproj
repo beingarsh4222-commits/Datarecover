@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>ArshRecovery.Tests</RootNamespace>
+    <!-- Directory holding the native engine built by CMake / MSBuild
+         (ArshEngine.dll on Windows, ArshEngine.so on Linux). -->
+    <ArshEngineNativeDir Condition="'$(ArshEngineNativeDir)' == '' And '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)..\..\..\engine\msvc\x64\$(Configuration)</ArshEngineNativeDir>
+    <ArshEngineNativeDir Condition="'$(ArshEngineNativeDir)' == ''">$(MSBuildThisFileDirectory)../../../engine/build/$(Configuration)</ArshEngineNativeDir>
+  </PropertyGroup>
+
+  <!-- Normal build: real xUnit (Visual Studio Test Explorer / dotnet test). -->
+  <ItemGroup Condition="'$(OfflineXunitShim)' != 'true'">
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <Compile Remove="Shim\**" />
+  </ItemGroup>
+
+  <!-- Offline build (no NuGet access): a minimal xUnit-compatible shim and
+       console runner compile the same test sources. -->
+  <PropertyGroup Condition="'$(OfflineXunitShim)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <DefineConstants>$(DefineConstants);OFFLINE_SHIM</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ArshRecovery.Core\ArshRecovery.Core.csproj" />
+    <ProjectReference Include="..\..\src\ArshRecovery.Presentation\ArshRecovery.Presentation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\engine\tests\fixtures\**\*" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ArshEngineNativeDir)\ArshEngine.dll" Condition="Exists('$(ArshEngineNativeDir)\ArshEngine.dll')" CopyToOutputDirectory="PreserveNewest" Link="ArshEngine.dll" />
+    <None Include="$(ArshEngineNativeDir)\ArshEngine.so" Condition="Exists('$(ArshEngineNativeDir)\ArshEngine.so')" CopyToOutputDirectory="PreserveNewest" Link="ArshEngine.so" />
+  </ItemGroup>
+
+</Project>
