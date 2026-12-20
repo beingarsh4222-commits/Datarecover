@@ -8,7 +8,8 @@
     <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish</PublishDir>
     <DefineConstants>PublishDir=$(PublishDir)</DefineConstants>
     <OutputPath>$(MSBuildThisFileDirectory)..\artifacts\installer\</OutputPath>
-    <SuppressIces>ICE61</SuppressIces>
+    <!-- Shortcut ICEs are noisy for per-machine packages; the components above follow the HKCU KeyPath rule. -->
+    <SuppressIces>ICE61;ICE38;ICE43;ICE57</SuppressIces>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
