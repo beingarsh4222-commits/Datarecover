@@ -1,0 +1,143 @@
+<UserControl x:Class="ArshRecovery.App.Views.ScanResultsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:ArshRecovery.Presentation.ViewModels;assembly=ArshRecovery.Presentation">
+    <Grid Margin="28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Style="{StaticResource H1}" Text="Scan Results" />
+            <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,12"
+                       TextWrapping="Wrap"
+                       Text="Status: green = Verified, yellow = Partially recoverable, orange = Corrupted, red = Zero-filled / Metadata only / Unrecoverable, grey = Not analyzed yet (run Verify (deep) to measure every byte). Data available is the measured share of real, non-zero data." />
+        </StackPanel>
+        <ContentControl Grid.Row="1" Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
+
+        <WrapPanel Grid.Row="2" Margin="0,0,0,10">
+            <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}" ToolTip="Search by name or path" Margin="0,0,10,6"
+                     AutomationProperties.Name="Search" />
+            <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.Categories}" SelectedItem="{Binding Category}" Margin="0,0,10,6" />
+            <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.Origins}" SelectedItem="{Binding Origin}" Margin="0,0,10,6" />
+            <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.StatusFilters}" SelectedItem="{Binding StatusFilter}" Margin="0,0,16,6"
+                      ToolTip="Show only files with this recovery status" AutomationProperties.Name="Status filter" />
+            <CheckBox Content="Deleted only" IsChecked="{Binding DeletedOnly}" />
+            <CheckBox Content="Hide unrecoverable" IsChecked="{Binding HideUnrecoverable}" />
+            <CheckBox Content="Hide duplicates" IsChecked="{Binding HideDuplicates}" />
+        </WrapPanel>
+
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}" Padding="8" Margin="0">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="4,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="All" Command="{Binding ClearFolderCommand}" Padding="8,2" Margin="0" ToolTip="Show all folders" />
+                        <TextBlock Text="Folders" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding CurrentFolderText}" Foreground="{StaticResource OrangeBrush}" FontSize="11"
+                               Margin="4,0,0,6" TextTrimming="CharacterEllipsis" ToolTip="{Binding CurrentFolderText}" />
+                    <TreeView ItemsSource="{Binding Folders}" SelectedItemChanged="OnFolderSelected">
+                        <TreeView.ItemTemplate>
+                            <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;" FontSize="13" Foreground="{StaticResource OrangeBrush}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding Display}" />
+                                </StackPanel>
+                            </HierarchicalDataTemplate>
+                        </TreeView.ItemTemplate>
+                    </TreeView>
+                </DockPanel>
+            </Border>
+
+            <DataGrid x:Name="Grid" Grid.Column="2" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                      IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader"
+                      MouseDoubleClick="OnDoubleClick" PreviewKeyDown="OnGridKeyDown"
+                      KeyboardNavigation.TabNavigation="Once"
+                      AutomationProperties.Name="Scan results. Space ticks a file for recovery, Enter opens the preview.">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                        <EventSetter Event="MouseLeftButtonUp" Handler="OnRowClicked" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource SelectionBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRecoverable}" Value="False">
+                                <Setter Property="Opacity" Value="0.55" />
+                                <Setter Property="Cursor" Value="No" />
+                                <Setter Property="ToolTip" Value="{Binding SelectionHint}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="" Width="36">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          IsEnabled="{Binding IsRecoverable}" Focusable="False"
+                                          HorizontalAlignment="Center" Margin="0"
+                                          ToolTip="{Binding SelectionHint}" ToolTipService.ShowOnDisabled="True"
+                                          AutomationProperties.Name="{Binding Name}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Name" Binding="{Binding Name, Mode=OneWay}" Width="2*" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Folder" Binding="{Binding Folder, Mode=OneWay}" Width="1.4*" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Type" Binding="{Binding Type, Mode=OneWay}" Width="55" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Size" Binding="{Binding SizeText, Mode=OneWay}" Width="80" IsReadOnly="True" SortMemberPath="Size" />
+                    <DataGridTextColumn Header="Modified" Binding="{Binding Modified, Mode=OneWay}" Width="120" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Source" Binding="{Binding Origin, Mode=OneWay}" Width="85" IsReadOnly="True" />
+                    <DataGridTemplateColumn Header="Status" Width="150" SortMemberPath="RecoveryStatus">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" ToolTip="{Binding StatusExplanation}">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding RecoveryStatus, Converter={StaticResource StatusBrush}}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding RecoveryStatusText}" Foreground="{Binding RecoveryStatus, Converter={StaticResource StatusBrush}}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Data available" Binding="{Binding DataAvailableText, Mode=OneWay}" Width="150" IsReadOnly="True" />
+                    <DataGridTemplateColumn Header="Confidence" Width="90" SortMemberPath="Confidence">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding ConfidenceText}" ToolTip="{Binding Basis}" Foreground="{Binding Confidence, Converter={StaticResource ConfidenceBrush}}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Verification" Width="2*" SortMemberPath="Verification">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" ToolTip="{Binding Note}">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding Verification, Converter={StaticResource VerificationBrush}}" Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding VerificationText}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <DockPanel Grid.Row="4" Margin="0,12,0,0">
+            <TextBox DockPanel.Dock="Left" Style="{StaticResource SelectableMuted}" Text="{Binding Summary, Mode=OneWay}" VerticalAlignment="Center" TextWrapping="NoWrap" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <ProgressBar Width="120" Value="{Binding VerifyProgress, Mode=OneWay}" Margin="0,0,10,0"
+                             Visibility="{Binding VerifySelectedCommand.IsRunning, Converter={StaticResource BoolToVis}}" />
+                <Button Content="Select all recoverable" Command="{Binding SelectAllCommand}" />
+                <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
+                <Button Content="Verify (deep)" Command="{Binding VerifySelectedCommand}" ToolTip="Reads every byte of the selected deleted files, measures real vs zero-filled data and validates the file structure" />
+                <Button Content="Preview" Command="{Binding PreviewCommand}" />
+                <Button Style="{StaticResource PrimaryButton}" Content="Recover selected" Command="{Binding RecoverSelectedCommand}" Margin="0" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</UserControl>

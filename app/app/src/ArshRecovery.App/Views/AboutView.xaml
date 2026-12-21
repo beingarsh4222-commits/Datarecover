@@ -1,0 +1,50 @@
+<UserControl x:Class="ArshRecovery.App.Views.AboutView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer Style="{StaticResource PageScroll}">
+        <StackPanel MaxWidth="900" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                <Image Source="pack://application:,,,/Assets/arsh_logo.png" Width="56" Height="56" Margin="0,0,16,0" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource H1}" Text="ARSH SSD RECOVERY PRO" />
+                    <TextBlock Foreground="{StaticResource MutedBrush}">
+                        <Run Text="Version " /><Run Text="{Binding AppVersion, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding EngineVersion, Mode=OneWay}" />
+                    </TextBlock>
+                </StackPanel>
+            </StackPanel>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Independent recovery engine" />
+                    <TextBlock Style="{StaticResource Body}"
+                               Text="All filesystem parsing (NTFS, FAT32, exFAT), file carving, format validation, imaging and recovery is implemented in the ARSH native engine. No third-party or commercial recovery engines are used. Source disks are opened read-only and are never written to." />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource WarningCard}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="What cannot be recovered" />
+                    <TextBox Style="{StaticResource SelectableText}" Text="{Binding SsdWarning, Mode=OneWay}" Margin="0,0,0,10" />
+                    <ItemsControl ItemsSource="{Binding Limitations}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,3">
+                                    <TextBlock DockPanel.Dock="Left" Text="•" Foreground="{StaticResource OrangeBrush}" Margin="0,0,8,0" />
+                                    <TextBox Style="{StaticResource SelectableText}" Text="{Binding Mode=OneWay}" />
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Safety" />
+                    <TextBlock Style="{StaticResource Body}"
+                               Text="Recovered files are treated as untrusted: the app never opens or runs them. Previews are decoded in memory. Existing files are never overwritten. Raw disk access requires your explicit consent and administrator rights, which are requested only when needed." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
