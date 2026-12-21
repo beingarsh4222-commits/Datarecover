@@ -18,7 +18,8 @@
         <ContentControl Grid.Row="1" Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
 
         <WrapPanel Grid.Row="2" Margin="0,0,0,10">
-            <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=250}" ToolTip="Search by name or path" Margin="0,0,10,6" />
+            <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}" ToolTip="Search by name or path" Margin="0,0,10,6"
+                     AutomationProperties.Name="Search" />
             <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.Categories}" SelectedItem="{Binding Category}" Margin="0,0,10,6" />
             <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.Origins}" SelectedItem="{Binding Origin}" Margin="0,0,16,6" />
             <CheckBox Content="Deleted only" IsChecked="{Binding DeletedOnly}" />
@@ -35,9 +36,11 @@
             <Border Style="{StaticResource Card}" Padding="8" Margin="0">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="4,0,0,6">
-                        <Button DockPanel.Dock="Right" Content="All" Command="{Binding ClearFolderCommand}" Padding="8,2" Margin="0" />
+                        <Button DockPanel.Dock="Right" Content="All" Command="{Binding ClearFolderCommand}" Padding="8,2" Margin="0" ToolTip="Show all folders" />
                         <TextBlock Text="Folders" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding CurrentFolderText}" Foreground="{StaticResource OrangeBrush}" FontSize="11"
+                               Margin="4,0,0,6" TextTrimming="CharacterEllipsis" ToolTip="{Binding CurrentFolderText}" />
                     <TreeView ItemsSource="{Binding Folders}" SelectedItemChanged="OnFolderSelected">
                         <TreeView.ItemTemplate>
                             <HierarchicalDataTemplate ItemsSource="{Binding Children}">
@@ -51,13 +54,35 @@
                 </DockPanel>
             </Border>
 
-            <DataGrid Grid.Column="2" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem, Mode=TwoWay}" MouseDoubleClick="OnDoubleClick">
+            <DataGrid x:Name="Grid" Grid.Column="2" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                      IsReadOnly="True" SelectionMode="Single" SelectionUnit="FullRow"
+                      MouseDoubleClick="OnDoubleClick" PreviewKeyDown="OnGridKeyDown"
+                      KeyboardNavigation.TabNavigation="Once"
+                      AutomationProperties.Name="Scan results. Space ticks a file for recovery, Enter opens the preview.">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                        <EventSetter Event="MouseLeftButtonUp" Handler="OnRowClicked" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource SelectionBrush}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRecoverable}" Value="False">
+                                <Setter Property="Opacity" Value="0.55" />
+                                <Setter Property="Cursor" Value="No" />
+                                <Setter Property="ToolTip" Value="{Binding SelectionHint}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Header="" Width="36">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsRecoverable}"
-                                          HorizontalAlignment="Center" Margin="0" Click="OnCheckClicked" />
+                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          IsEnabled="{Binding IsRecoverable}" Focusable="False"
+                                          HorizontalAlignment="Center" Margin="0"
+                                          ToolTip="{Binding SelectionHint}" ToolTipService.ShowOnDisabled="True"
+                                          AutomationProperties.Name="{Binding Name}" />
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

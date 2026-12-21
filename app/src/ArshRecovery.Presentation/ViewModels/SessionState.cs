@@ -34,7 +34,24 @@ public sealed class ResultItem : ObservableObject
         _confidence = c.Confidence;
     }
 
-    public bool IsSelected { get => _selected; set => SetProperty(ref _selected, value); }
+    /// <summary>Raised when the recovery checkbox of this item changes (item, new value).</summary>
+    public event Action<ResultItem, bool>? SelectionChanged;
+
+    /// <summary>
+    /// Ticked for recovery. Only genuinely recoverable files can be selected:
+    /// setting true on a TRIM-zeroed / overwritten / unsupported item is ignored.
+    /// </summary>
+    public bool IsSelected
+    {
+        get => _selected;
+        set
+        {
+            if (value && !IsRecoverable) value = false;
+            if (SetProperty(ref _selected, value)) SelectionChanged?.Invoke(this, value);
+        }
+    }
+
+    public void Toggle() => IsSelected = !IsSelected;
     public string Name => Fs?.Name ?? RecoveryQueue.CarvedFileName(Carved!);
     public string Path => Fs?.Path ?? $"Deep scan \\ {Carved!.Label}";
     public string Folder => Fs is null ? "Deep scan" : (System.IO.Path.GetDirectoryName(Fs.Path.Replace('\\', '/'))?.Replace('/', '\\') ?? "\\");
@@ -52,12 +69,20 @@ public sealed class ResultItem : ObservableObject
     public string Verification
     {
         get => _verification;
-        set { if (SetProperty(ref _verification, value)) { OnPropertyChanged(nameof(VerificationText)); OnPropertyChanged(nameof(IsRecoverable)); } }
+        set
+        {
+            if (!SetProperty(ref _verification, value)) return;
+            OnPropertyChanged(nameof(VerificationText));
+            OnPropertyChanged(nameof(IsRecoverable));
+            OnPropertyChanged(nameof(SelectionHint));
+            if (!IsRecoverable && _selected) IsSelected = false; // e.g. deep verification found TRIM zeros
+        }
     }
     public string VerificationText => Formatting.VerificationText(_verification);
     public string Note { get => _note; set => SetProperty(ref _note, value); }
     public int Confidence { get => _confidence; set => SetProperty(ref _confidence, value); }
     public bool IsRecoverable => !IsDir && Formatting.IsRecoverable(_verification);
+    public string SelectionHint => IsRecoverable ? "Select for recovery" : "Not recoverable: " + VerificationText;
 
     public string Category => CategoryOf(Type);
 

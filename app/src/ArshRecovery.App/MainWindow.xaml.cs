@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Input;
+using ArshRecovery.Presentation.ViewModels;
 using ArshRecovery.Core.Services;
 
 namespace ArshRecovery.App;
@@ -6,6 +8,14 @@ namespace ArshRecovery.App;
 public partial class MainWindow : Window
 {
     public MainWindow() => InitializeComponent();
+
+    /// <summary>Mouse side buttons (XButton1 = back, XButton2 = forward).</summary>
+    private void OnPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (e.ChangedButton == MouseButton.XButton1 && vm.BackCommand.CanExecute(null)) { vm.BackCommand.Execute(null); e.Handled = true; }
+        else if (e.ChangedButton == MouseButton.XButton2 && vm.ForwardCommand.CanExecute(null)) { vm.ForwardCommand.Execute(null); e.Handled = true; }
+    }
 
     public void RestoreState(AppState s)
     {

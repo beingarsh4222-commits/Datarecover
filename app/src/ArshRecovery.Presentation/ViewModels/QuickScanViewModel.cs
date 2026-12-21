@@ -34,15 +34,23 @@ public sealed class QuickScanViewModel : PageViewModel
         StartCommand = new AsyncCommand(RunAsync, () => Session.HasSource && SelectedPartition is not null, HandleError);
         CancelCommand = new RelayCommand(() => StartCommand.Cancel(), () => StartCommand.IsRunning);
         StartCommand.PropertyChanged += (_, _) => CancelCommand.Raise();
-        Session.SourceChanged += OnNavigatedTo;
+        Session.SourceChanged += () => { _loadedFor = null; OnNavigatedTo(); };
     }
+
+    private DiskSource? _loadedFor;
 
     public override void OnNavigatedTo()
     {
-        Partitions.Clear();
-        if (Session.Source is { } s)
-            foreach (var p in s.Info.Partitions) Partitions.Add(p);
-        SelectedPartition = Session.SelectedPartition ?? Partitions.FirstOrDefault();
+        // Rebuild the partition list only for a new source, and never while a
+        // scan is running, so returning to this page keeps its state.
+        if (!StartCommand.IsRunning && !ReferenceEquals(_loadedFor, Session.Source))
+        {
+            _loadedFor = Session.Source;
+            Partitions.Clear();
+            if (Session.Source is { } s)
+                foreach (var p in s.Info.Partitions) Partitions.Add(p);
+            SelectedPartition = Session.SelectedPartition ?? Partitions.FirstOrDefault();
+        }
         StartCommand.Raise();
     }
 
@@ -85,6 +93,7 @@ public sealed class QuickScanViewModel : PageViewModel
         StatusText = $"{session.Summary.Fs} scan complete: {session.Summary.Entries:N0} entries, {session.Summary.Deleted:N0} deleted." +
                      (string.IsNullOrEmpty(session.Summary.Label) ? "" : $" Volume label \"{session.Summary.Label}\".");
         Session.Status = StatusText;
-        Services.Dispatcher.Post(() => Shell.Navigate("Results"));
+        // Show the results, unless the user has moved to another screen meanwhile.
+        Services.Dispatcher.Post(() => { if (ReferenceEquals(Shell.CurrentPage, this)) Shell.Navigate("Results"); });
     }
 }

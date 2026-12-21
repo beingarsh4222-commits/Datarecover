@@ -68,25 +68,42 @@ public sealed class DeepScanViewModel : PageViewModel
         DiscardCommand = new RelayCommand(Discard, () => SelectedSession is not null && !StartCommand.IsRunning && !ResumeCommand.IsRunning);
         StartCommand.PropertyChanged += (_, _) => { PauseCommand.Raise(); ResumeCommand.Raise(); DiscardCommand.Raise(); };
         ResumeCommand.PropertyChanged += (_, _) => { PauseCommand.Raise(); StartCommand.Raise(); DiscardCommand.Raise(); };
-        Session.SourceChanged += OnNavigatedTo;
+        Session.SourceChanged += () => { _rangesFor = null; OnNavigatedTo(); };
     }
 
     private bool CanResume() =>
         SelectedSession is not null && Session.Source is { } s && !StartCommand.IsRunning &&
         string.Equals(s.Path, SelectedSession.SourcePath, StringComparison.OrdinalIgnoreCase);
 
+    private DiskSource? _rangesFor;
+    private bool IsScanning => StartCommand.IsRunning || ResumeCommand.IsRunning;
+
     public override void OnNavigatedTo()
     {
-        Ranges.Clear();
-        if (Session.Source is { } src)
+        if (IsScanning) { StartCommand.Raise(); ResumeCommand.Raise(); return; } // never disturb a running scan
+        if (!ReferenceEquals(_rangesFor, Session.Source))
         {
-            Ranges.Add(new PartitionInfo { Index = 0, Scheme = "Whole source", Fs = "Entire disk", Offset = 0, Length = src.Info.Size });
-            foreach (var p in src.Info.Partitions) Ranges.Add(p);
-            SelectedRange = Ranges[0];
+            // New source: rebuild the range list. Same source: keep the user's choice.
+            _rangesFor = Session.Source;
+            Ranges.Clear();
+            if (Session.Source is { } src)
+            {
+                Ranges.Add(new PartitionInfo { Index = 0, Scheme = "Whole source", Fs = "Entire disk", Offset = 0, Length = src.Info.Size });
+                foreach (var p in src.Info.Partitions) Ranges.Add(p);
+                SelectedRange = Ranges[0];
+            }
         }
+        RefreshSessions();
+    }
+
+    /// <summary>Reloads the saved-scan list, keeping the selected session when it still exists.</summary>
+    private void RefreshSessions()
+    {
+        long keepId = SelectedSession?.Id ?? 0;
         ResumableSessions.Clear();
         foreach (var s in Services.DeepScans.Resumable()) ResumableSessions.Add(s);
-        SelectedSession = ResumableSessions.FirstOrDefault(s => Session.Source is { } src2 && string.Equals(src2.Path, s.SourcePath, StringComparison.OrdinalIgnoreCase));
+        SelectedSession = ResumableSessions.FirstOrDefault(s => s.Id == keepId)
+            ?? ResumableSessions.FirstOrDefault(s => Session.Source is { } src2 && string.Equals(src2.Path, s.SourcePath, StringComparison.OrdinalIgnoreCase));
         StartCommand.Raise(); ResumeCommand.Raise();
     }
 
@@ -185,7 +202,7 @@ public sealed class DeepScanViewModel : PageViewModel
             StatusText = $"Deep scan complete: {Found:N0} files found" + (summary.UnreadableSectors > 0 ? $", {summary.UnreadableSectors:N0} unreadable sectors skipped." : ".");
         }
         Session.Status = StatusText;
-        OnNavigatedTo();
+        RefreshSessions();
     }
 
     private void AddFound(CarvedItem c)

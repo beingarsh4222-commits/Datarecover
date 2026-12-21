@@ -3,7 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="ARSH SSD RECOVERY PRO" Width="1280" Height="800" MinWidth="1024" MinHeight="660"
         Background="{StaticResource BackgroundBrush}" WindowStartupLocation="CenterScreen"
-        Icon="pack://application:,,,/Assets/arsh.ico">
+        Icon="pack://application:,,,/Assets/arsh.ico"
+        PreviewMouseDown="OnPreviewMouseDown">
+    <Window.InputBindings>
+        <!-- Keyboard history navigation, like a browser / File Explorer -->
+        <KeyBinding Gesture="Alt+Left" Command="{Binding BackCommand}" />
+        <KeyBinding Gesture="Alt+Right" Command="{Binding ForwardCommand}" />
+        <KeyBinding Key="BrowserBack" Command="{Binding BackCommand}" />
+        <KeyBinding Key="BrowserForward" Command="{Binding ForwardCommand}" />
+    </Window.InputBindings>
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="248" />
@@ -61,6 +69,18 @@
                     </TextBlock>
                     <TextBlock Text="{Binding Session.Status}" Foreground="{StaticResource MutedBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
+            </Border>
+            <!-- Top bar: Back / Forward history navigation -->
+            <Border DockPanel.Dock="Top" Background="{StaticResource BackgroundBrush}" BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="0,0,0,1" Padding="20,8">
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource NavArrowButton}" Content="&#xE72B;" Command="{Binding BackCommand}"
+                            ToolTip="{Binding BackToolTip}" AutomationProperties.Name="Back" />
+                    <Button Style="{StaticResource NavArrowButton}" Content="&#xE72A;" Command="{Binding ForwardCommand}"
+                            ToolTip="{Binding ForwardToolTip}" AutomationProperties.Name="Forward" />
+                    <TextBlock Text="{Binding CurrentPage.Title}" VerticalAlignment="Center" Margin="10,0,0,0"
+                               Foreground="{StaticResource MutedBrush}" FontWeight="SemiBold" />
+                </StackPanel>
             </Border>
             <ContentControl Content="{Binding CurrentPage}" Focusable="False" />
         </DockPanel>
