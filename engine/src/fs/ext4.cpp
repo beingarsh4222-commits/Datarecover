@@ -15,7 +15,8 @@ constexpr uint32_t INCOMPAT_FILETYPE = 0x2, INCOMPAT_EXTENTS = 0x40, INCOMPAT_64
                    INCOMPAT_INLINE = 0x8000, INCOMPAT_ENCRYPT = 0x10000;
 constexpr uint32_t COMPAT_HAS_JOURNAL = 0x4;
 constexpr uint32_t FL_EXTENTS = 0x80000, FL_INLINE = 0x10000000, FL_ENCRYPT = 0x800;
-constexpr uint16_t S_IFMT = 0xF000, S_IFDIR = 0x4000, S_IFREG = 0x8000, S_IFLNK = 0xA000;
+// Not S_IFMT etc.: MSVC defines those names as macros.
+constexpr uint16_t EXT_IFMT = 0xF000, EXT_IFDIR = 0x4000, EXT_IFREG = 0x8000, EXT_IFLNK = 0xA000;
 constexpr uint32_t ROOT_INO = 2;
 
 uint32_t be32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
@@ -64,8 +65,8 @@ struct Inode {
     uint32_t flags = 0, dtime = 0, generation = 0;
     int64_t mtime = 0, ctime = 0, crtime = 0;
     uint8_t iblock[60] = {};
-    bool is_dir() const { return (mode & S_IFMT) == S_IFDIR; }
-    bool is_reg() const { return (mode & S_IFMT) == S_IFREG; }
+    bool is_dir() const { return (mode & EXT_IFMT) == EXT_IFDIR; }
+    bool is_reg() const { return (mode & EXT_IFMT) == EXT_IFREG; }
 };
 
 Inode parse_inode(const uint8_t* p, uint32_t isize) {
@@ -332,7 +333,7 @@ private:
             if (!jread(c.journal_block, b)) continue;
             if (c.escaped) { b[0] = 0xC0; b[1] = 0x3B; b[2] = 0x39; b[3] = 0x98; }
             Inode n = parse_inode(b.data() + off, s_.inode_size);
-            if (n.links == 0 || n.dtime != 0 || (n.mode & S_IFMT) == 0) continue;
+            if (n.links == 0 || n.dtime != 0 || (n.mode & EXT_IFMT) == 0) continue;
             if (generation && n.generation != generation) continue; // a different file that used this inode earlier
             if (n.size == 0 && !n.is_dir()) continue;
             out = n;
@@ -457,7 +458,7 @@ private:
             if (n.size > 60) { e.size = k; e.note = "inline data: only the first 60 bytes are stored in the inode"; }
             return;
         }
-        if ((n.mode & S_IFMT) == S_IFLNK && n.size < 60 && !(n.flags & FL_EXTENTS)) {
+        if ((n.mode & EXT_IFMT) == EXT_IFLNK && n.size < 60 && !(n.flags & FL_EXTENTS)) {
             e.resident = true;
             e.resident_data.assign(n.iblock, n.iblock + n.size);
             return;
