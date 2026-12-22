@@ -150,6 +150,21 @@ public sealed class DiskSource : IDisposable
         return new FsScanSession(scan, this, EngineJson.Parse<FsScanSummary>(json));
     }
 
+    /// <summary>
+    /// Lost Partition Scan: reads the whole source (read-only) looking for NTFS, FAT12/16/32
+    /// and exFAT boot sectors and their backups. Only volumes whose metadata checks out are returned.
+    /// </summary>
+    public LostPartitionResult FindLostPartitions(ulong start, ulong end, IProgress<EngineProgress>? progress, CancellationToken ct)
+    {
+        using var cb = new CallbackScope(progress, null, ct);
+        int rc = NativeMethods.arsh_find_partitions(_h, start, end, cb.Progress, IntPtr.Zero, out IntPtr p);
+        string json = NativeMethods.TakeString(p);
+        if (cb.CallbackError is not null) throw cb.CallbackError;
+        if (rc == NativeMethods.ARSH_E_CANCELLED) throw new OperationCanceledException(ct);
+        if (rc != NativeMethods.ARSH_OK) throw EngineException.FromCode(rc, json);
+        return EngineJson.Parse<LostPartitionResult>(json);
+    }
+
     public CarveSummary DeepScan(DeepScanOptions options, IProgress<EngineProgress>? progress, Action<CarvedItem>? onFound,
         CancellationToken ct)
     {

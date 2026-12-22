@@ -17,6 +17,7 @@ public sealed class RecoveryJob
     public FsItem? FsItem { get; init; }
     public CarvedItem? Carved { get; init; }
     public string PreVerification { get; init; } = "NotChecked";
+    public string PreStatus { get; init; } = RecoveryStatuses.NotAnalyzed;
 
     public JobState State { get; set; } = JobState.Queued;
     public double Progress { get; set; }
@@ -35,7 +36,28 @@ public sealed record QueueSummary(int Total, int Succeeded, int Warnings, int Fa
 public sealed class RecoveryQueue
 {
     private readonly HistoryRepository? _history;
+    private readonly ManualResetEventSlim _gate = new(true);
     public event Action<RecoveryJob>? JobChanged;
+    public event Action<bool>? PausedChanged;
+
+    /// <summary>
+    /// Pause holds the engine inside its progress callback (between 1 MB blocks),
+    /// so a large file pauses mid-way; nothing is lost and the output file stays
+    /// a temporary .arshpart file until it is complete and verified.
+    /// </summary>
+    public bool IsPaused => !_gate.IsSet;
+    public void Pause() { if (_gate.IsSet) { _gate.Reset(); PausedChanged?.Invoke(true); } }
+    public void Resume() { if (!_gate.IsSet) { _gate.Set(); PausedChanged?.Invoke(false); } }
+
+    private void WaitIfPaused(CancellationToken ct)
+    {
+        if (!_gate.IsSet) WaitHandle.WaitAny([_gate.WaitHandle, ct.WaitHandle]);
+    }
+
+    private sealed class GateProgress(RecoveryQueue q, CancellationToken ct, Action<EngineProgress> report) : IProgress<EngineProgress>
+    {
+        public void Report(EngineProgress value) { q.WaitIfPaused(ct); report(value); }
+    }
 
     public RecoveryQueue(HistoryRepository? history) { _history = history; }
 
@@ -73,11 +95,14 @@ public sealed class RecoveryQueue
 
         foreach (var job in jobs)
         {
+            WaitIfPaused(ct);
             if (ct.IsCancellationRequested) { job.State = JobState.Cancelled; JobChanged?.Invoke(job); continue; }
-            if (!Formatting.IsRecoverable(job.PreVerification))
+            if (!RecoveryStatuses.AllowsRecovery(job.PreStatus, job.PreVerification))
             {
                 job.State = JobState.Skipped;
-                job.Message = "Skipped: " + Formatting.VerificationText(job.PreVerification);
+                job.Message = "Skipped: " + (job.PreStatus != RecoveryStatuses.NotAnalyzed
+                    ? RecoveryStatuses.Display(job.PreStatus) + " - " + RecoveryStatuses.Explain(job.PreStatus)
+                    : Formatting.VerificationText(job.PreVerification));
                 ++skipped;
                 JobChanged?.Invoke(job);
                 Record(job, source.Path);
@@ -86,7 +111,7 @@ public sealed class RecoveryQueue
             job.State = JobState.Running;
             JobChanged?.Invoke(job);
             ulong jobBase = doneBytes;
-            var p = new Progress<EngineProgress>(e =>
+            var p = new GateProgress(this, ct, e =>
             {
                 job.Progress = e.Fraction;
                 double overall = totalBytes == 0 ? 0 : (jobBase + e.Fraction * job.Size) / totalBytes;
@@ -105,15 +130,17 @@ public sealed class RecoveryQueue
                 if (!r.Ok)
                 {
                     job.State = JobState.Failed;
-                    job.Message = r.Error;
+                    job.Message = r.Status == RecoveryStatuses.ZeroFilled ? RecoveryStatuses.Display(r.Status) + ": " + r.Error : r.Error;
                     ++failed;
                 }
                 else
                 {
-                    bool good = r.HashVerified && (r.Verification is "StructureValid" or "NoValidator") && r.UnreadableBytes == 0;
+                    bool good = r.HashVerified && r.UnreadableBytes == 0
+                        && (r.Status == RecoveryStatuses.Verified
+                            || (r.Status == RecoveryStatuses.NotAnalyzed && r.Verification is "StructureValid" or "NoValidator"));
                     job.State = good ? JobState.Done : JobState.DoneWithWarnings;
-                    job.Message = good ? Formatting.VerificationText(r.Verification)
-                                       : $"{Formatting.VerificationText(r.Verification)}{(string.IsNullOrEmpty(r.Note) ? "" : " - " + r.Note)}";
+                    string label = r.Status != RecoveryStatuses.NotAnalyzed ? RecoveryStatuses.Display(r.Status) : Formatting.VerificationText(r.Verification);
+                    job.Message = good ? label : $"{label}{(string.IsNullOrEmpty(r.Note) ? "" : " - " + r.Note)}";
                     if (good) ++ok; else ++warn;
                 }
             }

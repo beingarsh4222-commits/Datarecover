@@ -38,6 +38,7 @@ public static class Formatting
         "Unreadable" => "Read errors in the data",
         "Unsupported" => "Compressed or encrypted: not recoverable by raw read",
         "Truncated" => "Incomplete or fragmented: may be partially recoverable",
+        "Corrupted" => "Content checks failed (CRC errors / broken objects): damaged or overwritten",
         "NotChecked" => "Not verified yet",
         _ => v,
     };

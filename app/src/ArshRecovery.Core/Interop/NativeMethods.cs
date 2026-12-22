@@ -47,6 +47,10 @@ internal static class NativeMethods
     public static extern int arsh_source_info(SourceSafeHandle source, out IntPtr json);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int arsh_find_partitions(SourceSafeHandle source, ulong start, ulong end, ProgressCallback? progress,
+        IntPtr user, out IntPtr json);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int arsh_read(SourceSafeHandle source, ulong offset, [Out] byte[] buffer, uint len, out uint read);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

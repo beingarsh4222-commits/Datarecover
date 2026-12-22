@@ -52,6 +52,22 @@ public sealed class WpfDialogService(Window owner) : IDialogService
         return dlg.ShowDialog(owner) == true ? dlg.FileName : null;
     }
 
+    public string? SaveReportFile(string title, string suggestedName)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = title, Filter = "PDF report (*.pdf)|*.pdf|CSV spreadsheet (*.csv)|*.csv", FileName = suggestedName,
+            OverwritePrompt = true, AddExtension = true, DefaultExt = ".pdf",
+        };
+        return dlg.ShowDialog(owner) == true ? dlg.FileName : null;
+    }
+
+    public string? SaveZipFile(string title, string suggestedName)
+    {
+        var dlg = new SaveFileDialog { Title = title, Filter = "ZIP archive (*.zip)|*.zip", FileName = suggestedName, OverwritePrompt = true, DefaultExt = ".zip" };
+        return dlg.ShowDialog(owner) == true ? dlg.FileName : null;
+    }
+
     public string? SaveCsvFile(string suggestedName)
     {
         var dlg = new SaveFileDialog { Title = "Export history", Filter = "CSV (*.csv)|*.csv", FileName = suggestedName, OverwritePrompt = true };

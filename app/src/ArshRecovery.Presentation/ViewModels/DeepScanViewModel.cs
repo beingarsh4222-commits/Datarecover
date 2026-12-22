@@ -194,12 +194,14 @@ public sealed class DeepScanViewModel : PageViewModel
         {
             Services.DeepScans.Checkpoint(active.Id, summary.NextOffset, "paused");
             StatusText = $"Paused at {Formatting.Bytes(summary.NextOffset)}. {Found:N0} files found so far. Select the session and press Resume to continue.";
+            Services.Log.Info("deep scan: " + StatusText);
         }
         else
         {
             Services.DeepScans.Checkpoint(active.Id, summary.NextOffset, "completed");
             Progress = 1;
             StatusText = $"Deep scan complete: {Found:N0} files found" + (summary.UnreadableSectors > 0 ? $", {summary.UnreadableSectors:N0} unreadable sectors skipped." : ".");
+            Services.Log.Info("deep scan: " + StatusText);
         }
         Session.Status = StatusText;
         RefreshSessions();

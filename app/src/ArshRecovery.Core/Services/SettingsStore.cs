@@ -28,6 +28,21 @@ public sealed class AppState
     public double WindowHeight { get; set; } = 800;
     public bool WindowMaximized { get; set; }
     public long LastDeepScanSessionId { get; set; }
+    /// <summary>Scan Results filters, restored at the next start.</summary>
+    public ResultFilterState ResultFilters { get; set; } = new();
+}
+
+public sealed class ResultFilterState
+{
+    public string SearchText { get; set; } = "";
+    public string Category { get; set; } = "";
+    public string Origin { get; set; } = "";
+    public string Status { get; set; } = "";
+    public string Size { get; set; } = "";
+    public string Date { get; set; } = "";
+    public bool DeletedOnly { get; set; } = true;
+    public bool HideUnrecoverable { get; set; }
+    public bool HideDuplicates { get; set; } = true;
 }
 
 /// <summary>JSON file store with atomic replace (write temp, then move).</summary>

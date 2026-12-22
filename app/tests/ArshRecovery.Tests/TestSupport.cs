@@ -59,6 +59,9 @@ public sealed class FakeDialogs : IDialogService
     public string? OpenImageFile() => ImageFile;
     public string? SaveImageFile(string suggestedName, string? initialFolder) => SaveImage;
     public string? SaveCsvFile(string suggestedName) => Csv;
+    public string? Report, Zip;
+    public string? SaveReportFile(string title, string suggestedName) => Report;
+    public string? SaveZipFile(string title, string suggestedName) => Zip;
     public bool Confirm(string title, string message) => ConfirmAnswer;
     public void ShowError(string title, string message) => Errors.Add(message);
     public void ShowInfo(string title, string message) { }
@@ -89,9 +92,12 @@ public sealed class AppHarness : IDisposable
     public AppServices Services { get; }
     public MainViewModel Main { get; }
 
-    public AppHarness()
+    public AppHarness() : this(null) { }
+
+    /// <summary>Starts the app on an existing data folder (simulates the next start of the app).</summary>
+    public AppHarness(string? appDataRoot)
     {
-        Services = AppServices.Create(new AppPaths(Temp.Sub("appdata")), Dialogs, new ImmediateDispatcher(), Elevation, Shell, null);
+        Services = AppServices.Create(new AppPaths(appDataRoot ?? Temp.Sub("appdata")), Dialogs, new ImmediateDispatcher(), Elevation, Shell, null);
         Main = new MainViewModel(Services);
     }
 

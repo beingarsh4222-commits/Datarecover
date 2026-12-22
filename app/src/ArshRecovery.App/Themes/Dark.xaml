@@ -44,6 +44,7 @@
     <conv:BytesToImageConverter x:Key="BytesToImage" />
     <conv:PercentConverter x:Key="Percent" />
     <conv:ConfidenceToBrushConverter x:Key="ConfidenceBrush" />
+    <conv:RecoveryStatusToBrushConverter x:Key="StatusBrush" />
 
     <!-- Base text -->
     <Style TargetType="TextBlock">
@@ -165,6 +166,36 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+    <!-- ============ Selectable text ============
+         Read-only, borderless TextBox that looks like a TextBlock but lets the
+         user select (mouse or Shift+arrows) and copy (Ctrl+C / right-click)
+         error messages, statuses, paths, hashes and disk details. -->
+    <Style x:Key="SelectableText" TargetType="TextBox">
+        <Setter Property="IsReadOnly" Value="True" />
+        <Setter Property="IsReadOnlyCaretVisible" Value="False" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        <Setter Property="SelectionBrush" Value="{StaticResource OrangeBrush}" />
+        <Setter Property="SelectionOpacity" Value="0.45" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Cursor" Value="IBeam" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <ScrollViewer x:Name="PART_ContentHost" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                  Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="SelectableMuted" TargetType="TextBox" BasedOn="{StaticResource SelectableText}">
+        <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+    </Style>
+
     <!-- ============ Dropdowns (ComboBox) ============
          Fully themed: the Windows default popup is white and our global light
          TextBlock style made its items unreadable. -->
@@ -464,6 +495,7 @@
 
     <!-- Data grid -->
     <Style TargetType="DataGrid">
+        <Setter Property="ClipboardCopyMode" Value="IncludeHeader" />
         <Setter Property="Background" Value="{StaticResource CardBrush}" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />

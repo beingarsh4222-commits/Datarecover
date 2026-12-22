@@ -2,7 +2,7 @@ using System.Text;
 
 namespace ArshRecovery.Core.Services;
 
-public enum PreviewKind { None, Image, Text, Hex }
+public enum PreviewKind { None, Image, Text, Hex, Document }
 
 /// <summary>
 /// Preview data for a candidate file. Recovered data is untrusted: previews
@@ -15,6 +15,8 @@ public sealed class PreviewData
     public byte[] Bytes { get; init; } = [];
     public string Text { get; init; } = "";
     public bool Truncated { get; init; }
+    /// <summary>For Document previews: what the text shows (e.g. "Word document text").</summary>
+    public string Title { get; init; } = "";
 }
 
 public static class PreviewService
@@ -22,9 +24,18 @@ public static class PreviewService
     private static readonly HashSet<string> ImageTypes = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff"];
     private static readonly HashSet<string> TextTypes = ["txt", "csv", "log", "xml", "json", "ini", "md", "html", "htm"];
 
+    /// <summary>How many bytes the preview needs: documents and archives need the whole file (up to 32 MB).</summary>
+    public static int BytesWanted(string type, ulong size, int previewMaxKb)
+    {
+        long max = Math.Max(64, previewMaxKb) * 1024L;
+        if (DocumentPreview.Handles(type)) max = Math.Max(max, DocumentPreview.MaxDocumentBytes);
+        return (int)Math.Min((ulong)max, size);
+    }
+
     public static PreviewKind KindFor(string type)
     {
         type = type.ToLowerInvariant();
+        if (DocumentPreview.Handles(type)) return PreviewKind.Document;
         if (ImageTypes.Contains(type)) return PreviewKind.Image;
         if (TextTypes.Contains(type)) return PreviewKind.Text;
         return PreviewKind.Hex;
@@ -35,6 +46,8 @@ public static class PreviewService
         bool truncated = (ulong)bytes.Length < fullSize;
         var kind = KindFor(type);
         if (kind == PreviewKind.Image && !truncated) return new PreviewData { Kind = PreviewKind.Image, Bytes = bytes };
+        if (DocumentPreview.Handles(type) && DocumentPreview.Build(type, bytes, fullSize) is { } doc)
+            return new PreviewData { Kind = PreviewKind.Document, Bytes = bytes, Text = doc.Text, Title = doc.Title, Truncated = truncated };
         if (kind == PreviewKind.Text)
             return new PreviewData { Kind = PreviewKind.Text, Bytes = bytes, Text = SafeText(bytes, 200_000), Truncated = truncated };
         return new PreviewData { Kind = PreviewKind.Hex, Bytes = bytes, Text = HexDump(bytes, 64 * 1024), Truncated = truncated };

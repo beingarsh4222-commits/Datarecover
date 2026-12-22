@@ -21,7 +21,7 @@
         <Border Style="{StaticResource ErrorCard}" Padding="14,10" Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE783;" Foreground="{StaticResource RedBrush}" Margin="0,0,10,0" />
-                <TextBlock Style="{StaticResource Body}" Text="{Binding Error}" />
+                <TextBox Style="{StaticResource SelectableText}" Text="{Binding Error, Mode=OneWay}" AutomationProperties.Name="Error message" />
             </DockPanel>
         </Border>
     </DataTemplate>

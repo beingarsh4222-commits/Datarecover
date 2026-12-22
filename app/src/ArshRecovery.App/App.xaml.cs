@@ -25,6 +25,7 @@ public partial class App : Application
         var devices = new DeviceNotificationService(window);
         _services = AppServices.Create(_paths, new WpfDialogService(window), new WpfDispatcher(Dispatcher), new ElevationService(),
             new ShellService(), devices);
+        _services.Log.Info($"started {SystemReport.AppVersion}");
         _main = new MainViewModel(_services);
         window.DataContext = _main;
         window.RestoreState(_services.State);
@@ -49,11 +50,12 @@ public partial class App : Application
         e.Handled = true;
     }
 
+    /// <summary>Writes a crash report (logs\crash_*.txt) with version and system information.</summary>
     private void Log(Exception? ex)
     {
         if (ex is null || _paths is null) return;
-        try { File.AppendAllText(Path.Combine(_paths.Logs, $"error_{DateTime.Now:yyyyMMdd}.log"), $"[{DateTime.Now:O}] {ex}\r\n\r\n"); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        string engine;
+        try { engine = ArshRecovery.Core.Interop.RecoveryEngine.Version; } catch (Exception) { engine = "not loaded"; }
+        CrashReporter.Write(_paths.Logs, ex, engine, _services?.Log);
     }
 }

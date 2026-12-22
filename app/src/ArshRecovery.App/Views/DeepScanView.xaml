@@ -4,7 +4,7 @@
     <ScrollViewer Style="{StaticResource PageScroll}">
         <StackPanel MaxWidth="1100" HorizontalAlignment="Left">
             <TextBlock Style="{StaticResource H1}" Text="Deep Scan" />
-            <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,16" Text="{Binding StatusText}" />
+            <TextBox Style="{StaticResource SelectableMuted}" Margin="0,0,0,16" Text="{Binding StatusText, Mode=OneWay}" />
             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
 
             <Border Style="{StaticResource Card}">

@@ -47,7 +47,28 @@ public sealed class VerificationToBrushConverter : IValueConverter
         "StructureValid" => Green,
         "HeaderValid" or "NoValidator" => Yellow,
         "Truncated" => Yellow,
-        "Zeroed" or "Mismatch" or "Unreadable" or "Unsupported" => Red,
+        "Zeroed" or "Mismatch" or "Unreadable" or "Unsupported" or "Corrupted" => Red,
+        _ => Grey,
+    };
+    public object ConvertBack(object value, Type t, object p, CultureInfo c) => Binding.DoNothing;
+}
+
+/// <summary>Colour of an engine recovery status (VERIFIED, PARTIALLY_RECOVERABLE, ...).</summary>
+public sealed class RecoveryStatusToBrushConverter : IValueConverter
+{
+    private static readonly Brush Green = Freeze(Color.FromRgb(0x22, 0xC5, 0x5E));
+    private static readonly Brush Yellow = Freeze(Color.FromRgb(0xEA, 0xB3, 0x08));
+    private static readonly Brush Orange = Freeze(Color.FromRgb(0xF9, 0x73, 0x16));
+    private static readonly Brush Red = Freeze(Color.FromRgb(0xEF, 0x44, 0x44));
+    private static readonly Brush Grey = Freeze(Color.FromRgb(0x8A, 0x94, 0xA8));
+    private static Brush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
+    public object Convert(object value, Type t, object p, CultureInfo c) => (value as string) switch
+    {
+        "VERIFIED" => Green,
+        "PARTIALLY_RECOVERABLE" => Yellow,
+        "CORRUPTED" => Orange,
+        "ZERO_FILLED" or "METADATA_ONLY" or "UNRECOVERABLE" => Red,
         _ => Grey,
     };
     public object ConvertBack(object value, Type t, object p, CultureInfo c) => Binding.DoNothing;

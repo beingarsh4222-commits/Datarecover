@@ -31,6 +31,7 @@ public abstract class PageViewModel : ObservableObject
             _ => ex.Message,
         };
         if (ex is DeviceRemovedException) Session.SourceLost = true;
+        if (ex is not OperationCanceledException) Services.Log.Error($"[{Key}] {Error}", ex);
     }
 }
 

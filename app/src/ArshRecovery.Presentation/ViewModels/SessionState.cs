@@ -14,6 +14,9 @@ public sealed class ResultItem : ObservableObject
     private string _verification;
     private string _note;
     private int _confidence;
+    private string _recStatus;
+    private string _basis;
+    private AvailabilityData? _avail;
 
     public FsItem? Fs { get; }
     public CarvedItem? Carved { get; }
@@ -23,7 +26,10 @@ public sealed class ResultItem : ObservableObject
         Fs = fs;
         _verification = fs.Verification;
         _note = fs.Note;
-        _confidence = fs.Deleted ? (fs.AllocConflict ? 25 : 60) : 100;
+        _recStatus = string.IsNullOrEmpty(fs.Status) ? RecoveryStatuses.NotAnalyzed : fs.Status;
+        _basis = fs.Basis;
+        _confidence = fs.Analyzed || _recStatus != RecoveryStatuses.NotAnalyzed ? fs.Confidence : 0;
+        if (fs.Analyzed) _avail = AvailabilityData.From(fs.Size, fs.DataBytes, fs.ZeroBytes, fs.UnreadableBytes, fs.MissingBytes, fs.SparseBytes, fs.ZeroRegions, fs.FirstZeroOffset);
     }
 
     public ResultItem(CarvedItem c)
@@ -31,7 +37,27 @@ public sealed class ResultItem : ObservableObject
         Carved = c;
         _verification = c.Verification;
         _note = c.Note;
-        _confidence = c.Confidence;
+        _recStatus = string.IsNullOrEmpty(c.Status) ? RecoveryStatuses.NotAnalyzed : c.Status;
+        _basis = c.Basis;
+        // Results saved before statuses existed carry only the validator's confidence.
+        _confidence = _recStatus == RecoveryStatuses.NotAnalyzed ? c.Confidence : c.StatusConfidence;
+    }
+
+    /// <summary>Applies a full (deep) verification measured by the engine.</summary>
+    public void ApplyVerification(VerifyResult v)
+    {
+        _recStatus = string.IsNullOrEmpty(v.Status) ? RecoveryStatuses.NotAnalyzed : v.Status;
+        _basis = v.Basis;
+        _avail = v.Analyzed ? AvailabilityData.From(Size, v.DataBytes, v.ZeroBytes, v.UnreadableBytes, v.MissingBytes, v.SparseBytes, v.ZeroRegions, v.FirstZeroOffset) : null;
+        if (!string.IsNullOrEmpty(v.Note)) _note = v.Note;
+        Confidence = v.Confidence;
+        foreach (var n in new[] { nameof(Note), nameof(RecoveryStatus), nameof(RecoveryStatusText), nameof(StatusExplanation), nameof(Basis),
+                                  nameof(Availability), nameof(DataAvailableText), nameof(ConfidenceText), nameof(IsAnalyzed) })
+            OnPropertyChanged(n);
+        Verification = v.Verification; // last: re-evaluates IsRecoverable and unticks if needed
+        OnPropertyChanged(nameof(IsRecoverable));
+        OnPropertyChanged(nameof(SelectionHint));
+        if (!IsRecoverable && _selected) IsSelected = false;
     }
 
     /// <summary>Raised when the recovery checkbox of this item changes (item, new value).</summary>
@@ -57,11 +83,12 @@ public sealed class ResultItem : ObservableObject
     public string Folder => Fs is null ? "Deep scan" : (System.IO.Path.GetDirectoryName(Fs.Path.Replace('\\', '/'))?.Replace('/', '\\') ?? "\\");
     public string Type => (Fs?.Type ?? Carved!.Type) is { Length: > 0 } t ? t : "other";
     public ulong Size => Fs?.Size ?? Carved!.Length;
-    public string SizeText => Formatting.Bytes(Size);
+    public string SizeText => Fs?.SizeUnknown == true ? "unknown" : Formatting.Bytes(Size);
     public bool IsDir => Fs?.IsDir ?? false;
     public bool Deleted => Fs?.Deleted ?? true;
     public string Origin => Fs is not null ? "Filesystem" : "Deep scan";
     public string Modified => Fs is null ? "" : Formatting.UnixTime(Fs.Modified);
+    public long ModifiedUnix => Fs?.Modified ?? 0;
     public bool Fragmented => Carved?.Fragmented ?? false;
     public bool Duplicate => Carved is { DuplicateOf: > 0 };
     public string Status => Fs is null ? "Found by signature" : Fs.Deleted ? "Deleted" : "Existing";
@@ -80,9 +107,24 @@ public sealed class ResultItem : ObservableObject
     }
     public string VerificationText => Formatting.VerificationText(_verification);
     public string Note { get => _note; set => SetProperty(ref _note, value); }
-    public int Confidence { get => _confidence; set => SetProperty(ref _confidence, value); }
-    public bool IsRecoverable => !IsDir && Formatting.IsRecoverable(_verification);
-    public string SelectionHint => IsRecoverable ? "Select for recovery" : "Not recoverable: " + VerificationText;
+    public int Confidence { get => _confidence; set { if (SetProperty(ref _confidence, value)) OnPropertyChanged(nameof(ConfidenceText)); } }
+
+    /// <summary>Engine status: VERIFIED, PARTIALLY_RECOVERABLE, CORRUPTED, ZERO_FILLED, METADATA_ONLY, UNRECOVERABLE or NOT_ANALYZED.</summary>
+    public string RecoveryStatus => _recStatus;
+    public string RecoveryStatusText => RecoveryStatuses.Display(_recStatus);
+    public string StatusExplanation => RecoveryStatuses.Explain(_recStatus) + (string.IsNullOrEmpty(_basis) ? "" : "\nEvidence: " + _basis);
+    public string Basis => _basis;
+    public bool IsAnalyzed => _avail is not null;
+    public AvailabilityData? Availability => _avail;
+    /// <summary>Measured share of real (non-zero, readable) data, e.g. "75% (6 KB of 8 KB)".</summary>
+    public string DataAvailableText => _avail is null
+        ? (_recStatus == RecoveryStatuses.ZeroFilled ? "0% (sampled)" : _recStatus == RecoveryStatuses.MetadataOnly ? "0%" : "not measured")
+        : _avail.PresentText;
+    public string ConfidenceText => _recStatus == RecoveryStatuses.NotAnalyzed && Fs is not null ? "not measured" : $"{_confidence} %";
+
+    public bool IsRecoverable => !IsDir && RecoveryStatuses.AllowsRecovery(_recStatus, _verification);
+    public string SelectionHint => IsRecoverable ? "Select for recovery"
+        : "Not recoverable: " + (_recStatus != RecoveryStatuses.NotAnalyzed ? RecoveryStatusText : VerificationText);
 
     public string Category => CategoryOf(Type);
 
@@ -95,6 +137,28 @@ public sealed class ResultItem : ObservableObject
         "zip" or "rar" or "7z" => "Archives",
         _ => "Other",
     };
+}
+
+/// <summary>Measured data availability of one file (all values from the engine).</summary>
+public sealed record AvailabilityData(ulong Size, ulong DataBytes, ulong ZeroBytes, ulong UnreadableBytes, ulong MissingBytes,
+                                      ulong SparseBytes, ulong ZeroRegions, long FirstZeroOffset)
+{
+    public static AvailabilityData From(ulong size, ulong data, ulong zero, ulong unreadable, ulong missing, ulong sparse, ulong regions, long firstZero)
+        => new(size, data, zero, unreadable, missing, sparse, regions, firstZero);
+
+    public ulong PresentBytes => DataBytes + SparseBytes;
+    public static string Percent(ulong part, ulong whole)
+    {
+        if (whole == 0) return "100%";
+        double p = 100.0 * part / whole;
+        return p > 0 && p < 1 ? p.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%" : Math.Round(p).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+    }
+    public string PresentText => $"{Percent(PresentBytes, Size)} ({Formatting.Bytes(PresentBytes)} of {Formatting.Bytes(Size)})";
+    public string ZeroText => $"{Formatting.Bytes(ZeroBytes)} ({Percent(ZeroBytes, Size)}) in {ZeroRegions} region(s)"
+                              + (FirstZeroOffset >= 0 ? $", first at offset {FirstZeroOffset:N0}" : "");
+    public string UnreadableText => $"{Formatting.Bytes(UnreadableBytes)} ({Percent(UnreadableBytes, Size)})";
+    public string MissingText => $"{Formatting.Bytes(MissingBytes)} ({Percent(MissingBytes, Size)})";
+    public string SparseText => $"{Formatting.Bytes(SparseBytes)} (never written; legitimately empty)";
 }
 
 /// <summary>State shared between screens: the open source and the current results.</summary>
@@ -134,7 +198,7 @@ public sealed class SessionState : ObservableObject, IDisposable
         Source = src;
         SourceLost = false;
         Status = $"Source opened read-only: {SourceTitle} ({Formatting.Bytes(src.Info.Size)})";
-        SelectedPartition = src.Info.Partitions.FirstOrDefault(p => p.Fs is "NTFS" or "FAT32" or "exFAT") ?? src.Info.Partitions.FirstOrDefault();
+        SelectedPartition = src.Info.Partitions.FirstOrDefault(p => p.Fs is "NTFS" or "FAT32" or "exFAT" or "FAT16" or "FAT12" or "ext4" or "HFS+") ?? src.Info.Partitions.FirstOrDefault();
         SourceChanged?.Invoke();
     }
 

@@ -21,6 +21,8 @@ public sealed class AppServices : IDisposable
     public required IShellService Shell { get; init; }
     public required IDriveProbe DriveProbe { get; init; }
     public IDeviceNotifications? Devices { get; init; }
+    /// <summary>Diagnostic log (logs folder). Never contains file contents.</summary>
+    public required DiagnosticLog Log { get; init; }
 
     public static AppServices Create(AppPaths paths, IDialogService dialogs, IUiDispatcher dispatcher, IElevationService elevation,
         IShellService shell, IDeviceNotifications? devices, IDriveProbe? probe = null)
@@ -36,6 +38,7 @@ public sealed class AppServices : IDisposable
             SettingsStore = settings, StateStore = state, Settings = settings.Load(), State = state.Load(),
             Dialogs = dialogs, Dispatcher = dispatcher, Elevation = elevation, Shell = shell, Devices = devices,
             DriveProbe = probe ?? new SystemDriveProbe(),
+            Log = new DiagnosticLog(paths.Logs),
         };
     }
 

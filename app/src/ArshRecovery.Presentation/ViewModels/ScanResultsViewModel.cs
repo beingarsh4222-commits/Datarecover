@@ -1,7 +1,9 @@
+using ArshRecovery.Core.Models;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using ArshRecovery.Core;
 using ArshRecovery.Core.Interop;
+using ArshRecovery.Core.Services;
 using ArshRecovery.Presentation.Mvvm;
 
 namespace ArshRecovery.Presentation.ViewModels;
@@ -25,6 +27,48 @@ public sealed class ScanResultsViewModel : PageViewModel
 
     public static readonly string[] Categories = ["All types", "Images", "Documents", "Video", "Audio", "Archives", "Other"];
     public static readonly string[] Origins = ["All results", "Filesystem", "Deep scan"];
+    public const string AllStatuses = "All statuses";
+    /// <summary>Status filter choices: "All statuses" followed by the display names of the engine statuses.</summary>
+    public static readonly string[] StatusFilters = [AllStatuses, .. RecoveryStatuses.All.Select(RecoveryStatuses.Display)];
+    public static readonly string[] SizeFilters = ["Any size", "Under 100 KB", "100 KB - 10 MB", "10 MB - 1 GB", "Over 1 GB", "Empty (0 bytes)"];
+    public static readonly string[] DateFilters = ["Any date", "Last 7 days", "Last 30 days", "Last 12 months", "Older than 1 year", "Unknown date"];
+
+    public static bool SizeMatches(string filter, ulong size) => filter switch
+    {
+        "Under 100 KB" => size < 100UL << 10,
+        "100 KB - 10 MB" => size >= 100UL << 10 && size < 10UL << 20,
+        "10 MB - 1 GB" => size >= 10UL << 20 && size < 1UL << 30,
+        "Over 1 GB" => size >= 1UL << 30,
+        "Empty (0 bytes)" => size == 0,
+        _ => true,
+    };
+
+    /// <summary>Date filter on the file's last-modified time (filesystem results only; carved files have no date).</summary>
+    public static bool DateMatches(string filter, long unixSeconds, DateTimeOffset now)
+    {
+        if (filter == DateFilters[0]) return true;
+        if (unixSeconds <= 0) return filter == "Unknown date";
+        var t = DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
+        return filter switch
+        {
+            "Last 7 days" => t >= now.AddDays(-7),
+            "Last 30 days" => t >= now.AddDays(-30),
+            "Last 12 months" => t >= now.AddYears(-1),
+            "Older than 1 year" => t < now.AddYears(-1),
+            _ => false,
+        };
+    }
+
+    /// <summary>Search: plain text matches name or path; ".ext" or "*.ext" matches the extension; "folder\" text matches the folder path.</summary>
+    public static bool SearchMatches(string search, ResultItem r)
+    {
+        if (search.Length == 0) return true;
+        string s = search.Trim();
+        if (s.StartsWith("*.", StringComparison.Ordinal)) s = s[1..];
+        if (s.StartsWith('.') && s.Length > 1 && s.IndexOfAny(['\\', '/', ' ']) < 0)
+            return r.Name.EndsWith(s, StringComparison.OrdinalIgnoreCase);
+        return r.Name.Contains(s, StringComparison.OrdinalIgnoreCase) || r.Path.Contains(s, StringComparison.OrdinalIgnoreCase);
+    }
 
     private ObservableCollection<ResultItem> _items = new();
     /// <summary>Filtered view. Replaced as a whole on refresh (one UI notification, fast for large lists).</summary>
@@ -34,6 +78,9 @@ public sealed class ScanResultsViewModel : PageViewModel
     private string _search = "";
     private string _category = Categories[0];
     private string _origin = Origins[0];
+    private string _statusFilter = AllStatuses;
+    private string _sizeFilter = SizeFilters[0];
+    private string _dateFilter = DateFilters[0];
     private bool _deletedOnly = true, _hideUnrecoverable, _hideDuplicates = true;
     private FolderNode? _folder;
     private ResultItem? _selected;
@@ -50,6 +97,9 @@ public sealed class ScanResultsViewModel : PageViewModel
     public string SearchText { get => _search; set { if (SetProperty(ref _search, value ?? "")) Refresh(); } }
     public string Category { get => _category; set { if (SetProperty(ref _category, value ?? Categories[0])) Refresh(); } }
     public string Origin { get => _origin; set { if (SetProperty(ref _origin, value ?? Origins[0])) Refresh(); } }
+    public string StatusFilter { get => _statusFilter; set { if (SetProperty(ref _statusFilter, value ?? AllStatuses)) Refresh(); } }
+    public string SizeFilter { get => _sizeFilter; set { if (SetProperty(ref _sizeFilter, value ?? SizeFilters[0])) Refresh(); } }
+    public string DateFilter { get => _dateFilter; set { if (SetProperty(ref _dateFilter, value ?? DateFilters[0])) Refresh(); } }
     public bool DeletedOnly { get => _deletedOnly; set { if (SetProperty(ref _deletedOnly, value)) Refresh(); } }
     public bool HideUnrecoverable { get => _hideUnrecoverable; set { if (SetProperty(ref _hideUnrecoverable, value)) Refresh(); } }
     public bool HideDuplicates { get => _hideDuplicates; set { if (SetProperty(ref _hideDuplicates, value)) Refresh(); } }
@@ -75,6 +125,8 @@ public sealed class ScanResultsViewModel : PageViewModel
     public RelayCommand PreviewCommand { get; }
     public RelayCommand ClearFolderCommand { get; }
     public RelayCommand ToggleItemCommand { get; }
+    public RelayCommand ExportReportCommand { get; }
+    public RelayCommand ResetFiltersCommand { get; }
 
     public ScanResultsViewModel(MainViewModel shell) : base(shell)
     {
@@ -85,6 +137,9 @@ public sealed class ScanResultsViewModel : PageViewModel
         PreviewCommand = new RelayCommand(() => Shell.Navigate("Preview"), () => SelectedItem is { IsDir: false });
         ClearFolderCommand = new RelayCommand(() => SelectedFolder = null);
         ToggleItemCommand = new RelayCommand(p => (p as ResultItem ?? SelectedItem)?.Toggle());
+        ExportReportCommand = new RelayCommand(ExportReport, () => Items.Count > 0);
+        ResetFiltersCommand = new RelayCommand(ResetFilters);
+        LoadFilters();
         Session.Results.CollectionChanged += OnResultsChanged;
     }
 
@@ -152,17 +207,21 @@ public sealed class ScanResultsViewModel : PageViewModel
             if (r.IsDir) continue;
             _totalFiles++;
             bool show = !(DeletedOnly && !r.Deleted)
+                && SizeMatches(SizeFilter, r.Size)
+                && DateMatches(DateFilter, r.Fs?.Modified ?? 0, DateTimeOffset.Now)
                 && !(HideUnrecoverable && !r.IsRecoverable)
                 && !(HideDuplicates && r.Duplicate)
                 && (Origin == Origins[0] || r.Origin == Origin)
                 && (Category == Categories[0] || r.Category == Category)
+                && (StatusFilter == AllStatuses || r.RecoveryStatusText == StatusFilter)
                 && (prefix.Length == 0 || (r.Folder + "\\").StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
-                && (SearchText.Length == 0 || r.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase) ||
-                    r.Path.Contains(SearchText, StringComparison.OrdinalIgnoreCase));
+                && SearchMatches(SearchText, r);
             if (show) { list.Add(r); _visible.Add(r); }
             else if (r.IsSelected) _hiddenSel++;
         }
         Items = new ObservableCollection<ResultItem>(list);
+        ExportReportCommand?.Raise();
+        SaveFilters();
         if (SelectedItem is not null && !_visible.Contains(SelectedItem)) SelectedItem = null;
         UpdateSummary();
     }
@@ -233,9 +292,7 @@ public sealed class ScanResultsViewModel : PageViewModel
         {
             ct.ThrowIfCancellationRequested();
             var v = await Task.Run(() => fs.Verify(r.Fs!.Index, deep: true), ct);
-            r.Verification = v.Verification;
-            r.Confidence = v.Confidence;
-            if (!string.IsNullOrEmpty(v.Note)) r.Note = v.Note;
+            r.ApplyVerification(v);
             VerifyProgress = (double)++done / targets.Count;
         }
         if (HideUnrecoverable) Refresh();
@@ -252,5 +309,83 @@ public sealed class ScanResultsViewModel : PageViewModel
             return;
         Error = "";
         Session.RequestQueue(sel);
+    }
+
+    // ---------------------------------------------------------------- filters persistence
+
+    private bool _loadingFilters;
+
+    private void LoadFilters()
+    {
+        var f = Services.State.ResultFilters;
+        _loadingFilters = true;
+        try
+        {
+            _search = f.SearchText ?? "";
+            _category = Categories.Contains(f.Category) ? f.Category : Categories[0];
+            _origin = Origins.Contains(f.Origin) ? f.Origin : Origins[0];
+            _statusFilter = StatusFilters.Contains(f.Status) ? f.Status : AllStatuses;
+            _sizeFilter = SizeFilters.Contains(f.Size) ? f.Size : SizeFilters[0];
+            _dateFilter = DateFilters.Contains(f.Date) ? f.Date : DateFilters[0];
+            _deletedOnly = f.DeletedOnly;
+            _hideUnrecoverable = f.HideUnrecoverable;
+            _hideDuplicates = f.HideDuplicates;
+        }
+        finally { _loadingFilters = false; }
+    }
+
+    private void SaveFilters()
+    {
+        if (_loadingFilters) return;
+        var f = Services.State.ResultFilters;
+        f.SearchText = _search; f.Category = _category; f.Origin = _origin; f.Status = _statusFilter;
+        f.Size = _sizeFilter; f.Date = _dateFilter; f.DeletedOnly = _deletedOnly;
+        f.HideUnrecoverable = _hideUnrecoverable; f.HideDuplicates = _hideDuplicates;
+    }
+
+    public void ResetFilters()
+    {
+        _loadingFilters = true;
+        try
+        {
+            SearchText = ""; Category = Categories[0]; Origin = Origins[0]; StatusFilter = AllStatuses;
+            SizeFilter = SizeFilters[0]; DateFilter = DateFilters[0]; DeletedOnly = false; HideUnrecoverable = false;
+            HideDuplicates = false; SelectedFolder = null;
+        }
+        finally { _loadingFilters = false; }
+        Refresh();
+    }
+
+    public string FilterDescription
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (_search.Length > 0) parts.Add($"search \"{_search}\"");
+            if (_category != Categories[0]) parts.Add(_category);
+            if (_origin != Origins[0]) parts.Add(_origin);
+            if (_statusFilter != AllStatuses) parts.Add("status " + _statusFilter);
+            if (_sizeFilter != SizeFilters[0]) parts.Add(_sizeFilter);
+            if (_dateFilter != DateFilters[0]) parts.Add(_dateFilter);
+            if (_deletedOnly) parts.Add("deleted only");
+            if (_hideUnrecoverable) parts.Add("recoverable only");
+            if (_hideDuplicates) parts.Add("no duplicates");
+            if (_folder is not null) parts.Add("folder " + _folder.FullPath);
+            return parts.Count == 0 ? "none (all files)" : string.Join(", ", parts);
+        }
+    }
+
+    private void ExportReport()
+    {
+        string? path = Services.Dialogs.SaveReportFile("Export scan report", $"arsh_scan_report_{DateTime.Now:yyyyMMdd_HHmm}.pdf");
+        if (path is null) return;
+        try
+        {
+            var table = ReportBuilders.Scan(Items.ToList(), Session.SourceTitle, FilterDescription);
+            ReportWriter.Write(table, path);
+            Session.Status = $"Scan report with {Items.Count:N0} file(s) saved to {path}";
+            Services.Log.Info($"scan report exported ({Items.Count} files): {path}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Error = "Could not save the report: " + ex.Message; }
     }
 }

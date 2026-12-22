@@ -53,13 +53,18 @@ public sealed class RecoveryHistoryViewModel : PageViewModel
 
     private void Export()
     {
-        string? path = Services.Dialogs.SaveCsvFile($"arsh_recovery_history_{DateTime.Now:yyyyMMdd}.csv");
+        string? path = Services.Dialogs.SaveReportFile("Export recovery history", $"arsh_recovery_history_{DateTime.Now:yyyyMMdd}.pdf");
         if (path is null) return;
         try
         {
-            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write); // user explicitly chose this file in a Save dialog
-            using var w = new StreamWriter(fs, new System.Text.UTF8Encoding(true));
-            w.Write(HistoryRepository.ToCsv(Entries));
+            if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+                ReportWriter.WritePdf(ReportBuilders.History(Entries.ToList()), path);
+            else
+            {
+                using var fs = new FileStream(path, FileMode.Create, FileAccess.Write); // user explicitly chose this file in a Save dialog
+                using var w = new StreamWriter(fs, new System.Text.UTF8Encoding(true));
+                w.Write(HistoryRepository.ToCsv(Entries));
+            }
             Message = $"Exported {Entries.Count:N0} entries to {path}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Error = ex.Message; }
@@ -133,7 +138,45 @@ public sealed class AboutViewModel : PageViewModel
     public override string Key => "About";
     public override string Title => "About";
     public override string Icon => "\uE897";
-    public AboutViewModel(MainViewModel shell) : base(shell) { }
+    public AboutViewModel(MainViewModel shell) : base(shell)
+    {
+        ExportTroubleshootingCommand = new RelayCommand(ExportTroubleshooting);
+        OpenLogsCommand = new RelayCommand(() => Services.Shell.OpenFolder(Services.Paths.Logs));
+        RefreshLogCommand = new RelayCommand(() => OnPropertyChanged(nameof(RecentLog)));
+    }
+
+    public RelayCommand ExportTroubleshootingCommand { get; }
+    public RelayCommand OpenLogsCommand { get; }
+    public RelayCommand RefreshLogCommand { get; }
+    public string SystemInfo => SystemReport.Build(EngineVersion);
+    public string LogFolder => Services.Paths.Logs;
+    public string RecentLog => Services.Log.Tail(200) is { Length: > 0 } t ? t : "(no log entries yet)";
+    private string _diagMessage = "";
+    public string DiagnosticsMessage { get => _diagMessage; set => SetProperty(ref _diagMessage, value); }
+
+    public override void OnNavigatedTo() => OnPropertyChanged(nameof(RecentLog));
+
+    private void ExportTroubleshooting()
+    {
+        string? path = Services.Dialogs.SaveZipFile("Save troubleshooting package", $"arsh_troubleshooting_{DateTime.Now:yyyyMMdd_HHmm}.zip");
+        if (path is null) return;
+        try
+        {
+            var extra = new Dictionary<string, string>();
+            try
+            {
+                extra["disks.txt"] = string.Join(Environment.NewLine, RecoveryEngine.ListDisks().Select(d =>
+                    $"{d.Path}  {d.Model}  {Formatting.Bytes(d.Size)}  bus={d.Bus} ssd={d.Ssd} trim={d.Trim} removable={d.Removable} system={d.System} " +
+                    $"sectors={d.LogicalSector}/{d.PhysicalSector} volumes={string.Join(",", d.Volumes.Select(v => v.Mount + ":" + v.Fs))}"));
+            }
+            catch (Exception ex) when (ex is EngineException or DllNotFoundException) { extra["disks.txt"] = "disk list unavailable: " + ex.Message; }
+            extra["session.txt"] = $"Source: {Session.SourceTitle}\nResults in memory: {Session.Results.Count}\nQueued jobs: {Session.Queue.Count}\nStatus: {Session.Status}\n";
+            var files = TroubleshootingPackage.Create(Services.Paths, path, EngineVersion, extra);
+            DiagnosticsMessage = $"Saved {files.Count} item(s) to {path}. It contains settings, logs and system information only: no recovered or scanned file data.";
+            Services.Log.Info("troubleshooting package exported: " + path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Error = "Could not save the package: " + ex.Message; }
+    }
 
     public string AppVersion => Shell.AppVersion;
     public string EngineVersion { get { try { return RecoveryEngine.Version; } catch (DllNotFoundException) { return "not loaded"; } } }
@@ -142,10 +185,12 @@ public sealed class AboutViewModel : PageViewModel
     [
         "SSD TRIM and garbage collection permanently erase deleted data on most SSDs; such files read back as zeros and are reported as not recoverable.",
         "Overwritten sectors cannot be recovered by any software.",
-        "BitLocker / EFS encrypted data cannot be recovered without unlocking; NTFS-compressed files are not supported for raw recovery.",
+        "BitLocker / EFS encrypted data cannot be recovered without unlocking. NTFS-compressed (LZNT1) files are decompressed during recovery.",
         "Fragmented files found by Deep Scan may be incomplete; they are marked with low confidence and are never reported as verified.",
         "Deleted FAT32 files are assumed to be stored contiguously; the first character of a deleted 8.3 name is lost.",
         "Deep Scan cannot restore original file names or folders.",
-        "Supported filesystems for Quick Scan: NTFS, FAT32 and exFAT. Other filesystems can still be searched with Deep Scan.",
+        "Quick Scan (names and folders): NTFS (including compressed files and alternate data streams), FAT12/16/32, exFAT, ext2/3/4 and HFS+. APFS and ReFS are only identified (volume names, encryption); use Deep Scan to recover files from them.",
+        "ext4: Linux clears a deleted file's size and block list; files are rebuilt from older copies in the ext4 journal when they still exist there, otherwise only the name is shown (Metadata only).",
+        "HFS+: deleted files are found only where their catalog record survives in B-tree free space; often only the name remains (Metadata only).",
     ];
 }

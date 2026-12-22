@@ -34,12 +34,12 @@
             </DataGrid.Columns>
         </DataGrid>
         <DockPanel Grid.Row="4" Margin="0,12,0,0">
-            <TextBlock DockPanel.Dock="Left" Text="{Binding Message}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="520" />
+            <TextBox DockPanel.Dock="Left" Style="{StaticResource SelectableMuted}" Text="{Binding Message, Mode=OneWay}" VerticalAlignment="Center" TextWrapping="NoWrap" MaxWidth="520" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="Refresh" Command="{Binding RefreshCommand}" />
                 <Button Content="Re-verify file" Command="{Binding RevalidateCommand}" />
                 <Button Content="Show in folder" Command="{Binding ShowCommand}" />
-                <Button Content="Export CSV..." Command="{Binding ExportCommand}" />
+                <Button Content="Export PDF / CSV..." Command="{Binding ExportCommand}" />
                 <Button Content="Clear history" Command="{Binding ClearCommand}" Margin="0" />
             </StackPanel>
         </DockPanel>

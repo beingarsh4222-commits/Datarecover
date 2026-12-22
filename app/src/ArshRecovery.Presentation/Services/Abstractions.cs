@@ -6,6 +6,9 @@ public interface IDialogService
     string? OpenImageFile();
     string? SaveImageFile(string suggestedName, string? initialFolder);
     string? SaveCsvFile(string suggestedName);
+    /// <summary>Save dialog offering PDF and CSV; the chosen extension decides the format.</summary>
+    string? SaveReportFile(string title, string suggestedName);
+    string? SaveZipFile(string title, string suggestedName);
     bool Confirm(string title, string message);
     void ShowError(string title, string message);
     void ShowInfo(string title, string message);
