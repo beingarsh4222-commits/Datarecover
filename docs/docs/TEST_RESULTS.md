@@ -7,12 +7,12 @@ MinGW-w64 GCC 13 (Windows cross-compile). Full logs are in [`test-logs/`](test-l
 
 | Suite | Result | Notes |
 |---|---|---|
-| Native engine – GoogleTest, Release | **175 / 175 passed** (4.6 s) | `test-logs/native_release_gtest.txt`, `.xml` |
-| Native engine – GoogleTest, Debug + AddressSanitizer + UBSan | **175 / 175 passed**, 0 sanitizer reports | `test-logs/native_asan_ubsan_gtest.txt` |
-| Managed – xUnit tests (offline runner) against the real `ArshEngine` | **56 / 56 passed** | `test-logs/managed_tests.txt` |
-| Native engine – Windows x64 cross-compile (MinGW-w64): `ArshEngine.dll` + `arsh_tests.exe` | **Builds with no warnings** | DLL imports only KERNEL32 and msvcrt; 18 `arsh_*` exports |
+| Native engine – GoogleTest, Release | **215 / 215 passed** (5.6 s) | `test-logs/native_release_gtest.txt`, `.xml` |
+| Native engine – GoogleTest, Debug + AddressSanitizer + UBSan | **215 / 215 passed**, 0 sanitizer reports | `test-logs/native_asan_ubsan_gtest.txt` |
+| Managed – xUnit tests (offline runner) against the real `ArshEngine` | **81 / 81 passed** | `test-logs/managed_tests.txt` |
+| Native engine – Windows x64 cross-compile (MinGW-w64): `ArshEngine.dll` + `arsh_tests.exe` | **Builds with no warnings** | DLL imports only KERNEL32 and msvcrt; 19 `arsh_*` exports (new: `arsh_find_partitions`) |
 | Native tests executed **on Windows** | **Not run** | Wine is broken in the build sandbox, so the cross-compiled `arsh_tests.exe` could not run |
-| MSVC (`ArshEngine.vcxproj`) build | **Not run** | Needs Visual Studio |
+| MSVC (`ArshEngine.vcxproj`) build | **Passed for 1.0 on GitHub Actions; 1.1 not yet run** | Every CMake source file is listed in the vcxproj (checked) |
 | WPF application build (`ArshRecovery.App`) | **Not run** | The WPF targeting pack needs NuGet, which the sandbox blocks. Static checks only: all XAML is well-formed and every `{Binding}` path resolves to an existing property |
 | MSI build (WiX v5) | **Not run** | Needs Windows |
 | Real hardware (USB SSD, NVMe) | **Not run** | Only synthetic images were used, per "never perform destructive testing against a real user SSD"; the engine is read-only anyway |
@@ -23,6 +23,26 @@ features have passed their tests"*, the project is **not declared complete**:
 the Windows-only parts (WPF views, raw `\\.\PhysicalDriveN` access, Windows
 destination-disk check, device-change notifications, elevation, the MSI) still
 need a passing run of `tools\build_release.ps1` and a manual smoke test on Windows 11.
+
+## Phases 2–5 (added 2026-12-21)
+
+| Area | Tests | Fixture / evidence |
+|---|---|---|
+| NTFS LZNT1 compression | `Lznt1.*`, `NtfsCompression.*` (incl. 20,000 fuzzed inputs) | `ntfs_adv.afx`: files compressed by **ntfs-3g**, deleted and recovered byte-exact; compressed, stored and sparse units all present; a zeroed compressed unit is detected, never invented |
+| NTFS alternate data streams | `NtfsStreams.*` | resident and non-resident streams recovered byte-exact; ':' never reaches a Windows file name |
+| FAT12 / FAT16 | `Fat16.*`, `Fat12.*` | `mkfs.vfat` + mtools, live and deleted files byte-exact |
+| Lost Partition Scan | `LostPartitions.*` | `lost_disk.afx`: table lists only FAT16; exFAT and an NTFS whose primary boot sector was destroyed are found (via backup); backup boot regions are not double-counted; random data gives no false partitions |
+| Reports | `Phase3Tests` | PDF reports pass the engine's own PDF cross-reference validator; CSV is UTF-8 with BOM, quoted, formula-injection safe |
+| Diagnostics | `Phase3Tests` | log, crash report, troubleshooting zip (no file data, no database) |
+| Filters | `Phase3Tests` | size/date/extension filters; filters restored after an app restart |
+| Previews | `Phase4Tests` | Word/Excel/PowerPoint/PDF text, ZIP listing, MP4/MOV/AVI stream info, legacy Office text; DTDs refused (XXE), zip bombs capped, damaged/zero-filled files explained, random input never throws |
+| Image decoding | `ImageDecode.*` | JPEG baseline entropy data, PNG IDAT (inflate + filters), GIF LZW are fully decoded; zeroed JPEG scan data, PNG damage with *recomputed valid CRCs*, broken GIF LZW all become **Corrupted** |
+| Recovery pause | `Phase4Tests` | a paused queue does not progress; resume finishes; cancel while paused ends promptly |
+| ext4 / ext2 | `Ext4.*` | `ext4.afx`, `ext2.afx`: written and deleted by the **Linux kernel driver** (loop mount). All 5 deleted ext4 files (incl. a deleted folder tree) recovered byte-exact with original names from the jbd2 journal; with the journal wiped, nothing is invented; reused blocks flagged; 60 fuzzed images ASan-clean |
+| HFS+ | `HfsPlus.*` | `hfsplus.afx`: created by Apple's `mkfs.hfsplus`, files added by `tools/hfsplus_build.py`, accepted by Apple's `fsck.hfsplus`. Live files incl. a 10-extent file (extents overflow) byte-exact; deleted records found in node slack: 2 recovered byte-exact, 1 name-only (Metadata only), 1 fully overwritten (not reported) |
+| APFS / ReFS | `Apfs.*`, `Refs.*`, `Phase5Tests` | identification only; container/volume headers built to Apple's published layout with real Fletcher-64 checksums (no APFS creation tool could run here); bad checksums rejected; Quick Scan explains and points to Deep Scan |
+
+**Bug found and fixed by these tests:** a deleted file known only by its name had size 0 and was reported as a "verified empty file". Unknown size is now tracked explicitly; such files are always *Metadata only* and are never written as recovered files.
 
 ## Phase 1 – recovery accuracy (added 2026-12-21)
 
