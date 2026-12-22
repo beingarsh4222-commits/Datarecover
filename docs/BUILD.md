@@ -16,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_release.ps1
 ```
 This builds `ArshEngine.dll`, builds and runs the native tests, runs the managed
 tests, publishes the app self-contained, and builds
-`artifacts\installer\ArshSSDRecoveryPro-1.0.0-x64.msi`. It stops at the first
+`artifacts\installer\ArshSSDRecoveryPro-1.1.0-x64.msi`. It stops at the first
 failure.
 
 ### In Visual Studio
@@ -50,7 +50,7 @@ dotnet build installer\ArshSSDRecoveryPro.Installer.wixproj -c Release -p:Publis
 `.github/workflows/build.yml` builds everything on GitHub's `windows-2022` runners:
 push the repository, open the **Actions** tab, and download the artifacts
 **ArshSSDRecoveryPro-installer** (MSI) and **ArshSSDRecoveryPro-portable** (single EXE).
-Pushing a tag such as `v1.0.0` also creates a GitHub Release with both files attached.
+Pushing a tag such as `v1.1.0` also creates a GitHub Release with both files attached.
 
 ## Linux (engine and logic development)
 

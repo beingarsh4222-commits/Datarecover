@@ -10,7 +10,7 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="ARSH SSD Recovery Pro"
            Manufacturer="ARSH"
-           Version="1.0.0.0"
+           Version="1.1.0.0"
            UpgradeCode="{0B2A6C41-58E7-4E5B-A7F3-6D2C9E1B4A30}"
            Scope="perMachine"
            Compressed="yes"
