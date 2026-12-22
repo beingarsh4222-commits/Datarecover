@@ -83,11 +83,12 @@ public sealed class ResultItem : ObservableObject
     public string Folder => Fs is null ? "Deep scan" : (System.IO.Path.GetDirectoryName(Fs.Path.Replace('\\', '/'))?.Replace('/', '\\') ?? "\\");
     public string Type => (Fs?.Type ?? Carved!.Type) is { Length: > 0 } t ? t : "other";
     public ulong Size => Fs?.Size ?? Carved!.Length;
-    public string SizeText => Formatting.Bytes(Size);
+    public string SizeText => Fs?.SizeUnknown == true ? "unknown" : Formatting.Bytes(Size);
     public bool IsDir => Fs?.IsDir ?? false;
     public bool Deleted => Fs?.Deleted ?? true;
     public string Origin => Fs is not null ? "Filesystem" : "Deep scan";
     public string Modified => Fs is null ? "" : Formatting.UnixTime(Fs.Modified);
+    public long ModifiedUnix => Fs?.Modified ?? 0;
     public bool Fragmented => Carved?.Fragmented ?? false;
     public bool Duplicate => Carved is { DuplicateOf: > 0 };
     public string Status => Fs is null ? "Found by signature" : Fs.Deleted ? "Deleted" : "Existing";
@@ -197,7 +198,7 @@ public sealed class SessionState : ObservableObject, IDisposable
         Source = src;
         SourceLost = false;
         Status = $"Source opened read-only: {SourceTitle} ({Formatting.Bytes(src.Info.Size)})";
-        SelectedPartition = src.Info.Partitions.FirstOrDefault(p => p.Fs is "NTFS" or "FAT32" or "exFAT") ?? src.Info.Partitions.FirstOrDefault();
+        SelectedPartition = src.Info.Partitions.FirstOrDefault(p => p.Fs is "NTFS" or "FAT32" or "exFAT" or "FAT16" or "FAT12" or "ext4" or "HFS+") ?? src.Info.Partitions.FirstOrDefault();
         SourceChanged?.Invoke();
     }
 

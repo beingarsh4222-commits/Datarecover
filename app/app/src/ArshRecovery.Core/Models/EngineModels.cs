@@ -51,6 +51,41 @@ public sealed class PartitionInfo
         $"#{Index} {Fs} {Formatting.Bytes(Length)} @ {Formatting.Bytes(Offset)}" + (string.IsNullOrEmpty(Name) ? "" : $" \"{Name}\"");
 }
 
+/// <summary>A volume found by the Lost Partition Scan.</summary>
+public sealed class LostPartition
+{
+    public ulong Offset { get; set; }
+    public ulong Length { get; set; }
+    public string Fs { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string FoundBy { get; set; } = "";
+    public bool InTable { get; set; }
+    public int TableIndex { get; set; }
+    public bool OverlapsTable { get; set; }
+    public bool Truncated { get; set; }
+    public string Evidence { get; set; } = "";
+
+    [JsonIgnore] public string StateText =>
+        InTable ? $"listed in the partition table (#{TableIndex})"
+        : OverlapsTable ? "not in the table; overlaps a current partition (old volume or an image file inside it)"
+        : "LOST: not in the partition table";
+
+    /// <summary>Turns the finding into a partition that Quick Scan can open.</summary>
+    public PartitionInfo ToPartition(int index) => new()
+    {
+        Index = index, Scheme = "LOST", Offset = Offset, Length = Length, Fs = Fs,
+        Type = "Found by Lost Partition Scan (" + FoundBy + ")",
+        Name = InTable ? "" : "lost",
+        Aligned4k = Offset % 4096 == 0, AlignedPhysical = Offset % 512 == 0,
+    };
+}
+
+public sealed class LostPartitionResult
+{
+    public List<LostPartition> Partitions { get; set; } = new();
+    public bool Cancelled { get; set; }
+}
+
 public sealed class SourceInfo
 {
     public string Path { get; set; } = "";
@@ -85,6 +120,12 @@ public sealed class FsItem
     public bool Compressed { get; set; }
     public bool Encrypted { get; set; }
     public bool AllocConflict { get; set; }
+    /// <summary>Only the name survived: size and data location are unknown.</summary>
+    public bool SizeUnknown { get; set; }
+    /// <summary>NTFS alternate data stream ("file:stream").</summary>
+    public bool Stream { get; set; }
+    /// <summary>NTFS LZNT1 compression unit in bytes (0 = not compressed).</summary>
+    public uint CompressionUnit { get; set; }
     public bool AssumedContiguous { get; set; }
     public bool Orphan { get; set; }
     public bool Resident { get; set; }

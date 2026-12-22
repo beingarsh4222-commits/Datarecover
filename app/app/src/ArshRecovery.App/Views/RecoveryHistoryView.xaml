@@ -39,7 +39,7 @@
                 <Button Content="Refresh" Command="{Binding RefreshCommand}" />
                 <Button Content="Re-verify file" Command="{Binding RevalidateCommand}" />
                 <Button Content="Show in folder" Command="{Binding ShowCommand}" />
-                <Button Content="Export CSV..." Command="{Binding ExportCommand}" />
+                <Button Content="Export PDF / CSV..." Command="{Binding ExportCommand}" />
                 <Button Content="Clear history" Command="{Binding ClearCommand}" Margin="0" />
             </StackPanel>
         </DockPanel>

@@ -17,7 +17,7 @@
                 <StackPanel>
                     <TextBlock Style="{StaticResource H2}" Text="Independent recovery engine" />
                     <TextBlock Style="{StaticResource Body}"
-                               Text="All filesystem parsing (NTFS, FAT32, exFAT), file carving, format validation, imaging and recovery is implemented in the ARSH native engine. No third-party or commercial recovery engines are used. Source disks are opened read-only and are never written to." />
+                               Text="All filesystem parsing (NTFS with LZNT1 compression and alternate data streams, FAT12/16/32, exFAT), lost partition search, file carving, format validation, imaging and recovery is implemented in the ARSH native engine. No third-party or commercial recovery engines are used. Source disks are opened read-only and are never written to." />
                 </StackPanel>
             </Border>
 
@@ -35,6 +35,27 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Diagnostics" />
+                    <TextBox Style="{StaticResource SelectableMuted}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                             Text="{Binding SystemInfo, Mode=OneWay}" Margin="0,0,0,8" />
+                    <TextBlock Foreground="{StaticResource MutedBrush}" Margin="0,0,0,4">
+                        <Run Text="Log folder: " /><Run Text="{Binding LogFolder, Mode=OneWay}" />
+                    </TextBlock>
+                    <TextBox Text="{Binding RecentLog, Mode=OneWay}" IsReadOnly="True" FontFamily="{StaticResource MonoFont}" FontSize="11"
+                             Height="180" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             AutomationProperties.Name="Recent log entries" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="Export troubleshooting package..." Command="{Binding ExportTroubleshootingCommand}"
+                                ToolTip="Saves a .zip with system information, settings and logs (no file data) to send for support" />
+                        <Button Content="Open log folder" Command="{Binding OpenLogsCommand}" />
+                        <Button Content="Refresh log" Command="{Binding RefreshLogCommand}" />
+                    </StackPanel>
+                    <TextBox Style="{StaticResource SelectableText}" Text="{Binding DiagnosticsMessage, Mode=OneWay}" Margin="0,8,0,0" />
                 </StackPanel>
             </Border>
 

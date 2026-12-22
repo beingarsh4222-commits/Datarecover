@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>ArshRecovery.App</RootNamespace>
+    <AssemblyName>ArshSSDRecoveryPro</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\arsh.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <Version>1.1.0</Version>
+    <Product>ARSH SSD RECOVERY PRO</Product>
+    <Company>ARSH</Company>
+    <Copyright>© ARSH</Copyright>
+    <!-- Native engine output: MSBuild (engine\msvc) by default, or set
+         ArshEngineNativeDir to a CMake build directory. -->
+    <ArshEngineNativeDir Condition="'$(ArshEngineNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\..\engine\msvc\x64\$(Configuration)</ArshEngineNativeDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ArshRecovery.Core\ArshRecovery.Core.csproj" />
+    <ProjectReference Include="..\ArshRecovery.Presentation\ArshRecovery.Presentation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\arsh.ico" />
+    <Resource Include="Assets\arsh_logo.png" />
+    <None Include="$(ArshEngineNativeDir)\ArshEngine.dll" Condition="Exists('$(ArshEngineNativeDir)\ArshEngine.dll')"
+          Link="ArshEngine.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="WarnMissingEngine" BeforeTargets="Build" Condition="!Exists('$(ArshEngineNativeDir)\ArshEngine.dll')">
+    <Warning Text="ArshEngine.dll not found in $(ArshEngineNativeDir). Build engine\msvc\ArshEngine.vcxproj (x64) first, or pass -p:ArshEngineNativeDir=..." />
+  </Target>
+
+</Project>

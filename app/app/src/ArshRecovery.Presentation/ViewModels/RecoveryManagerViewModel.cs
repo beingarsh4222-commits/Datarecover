@@ -60,6 +60,12 @@ public sealed class RecoveryManagerViewModel : PageViewModel
     public RelayCommand ClearCommand { get; }
     public RelayCommand OpenDestinationCommand { get; }
     public RelayCommand OpenReportFolderCommand { get; }
+    public RelayCommand ExportReportCommand { get; }
+    public RelayCommand PauseCommand { get; }
+    private RecoveryQueue? _running;
+    private bool _paused;
+    public bool IsPaused { get => _paused; private set { if (SetProperty(ref _paused, value)) OnPropertyChanged(nameof(PauseText)); } }
+    public string PauseText => IsPaused ? "Resume" : "Pause";
 
     public RecoveryManagerViewModel(MainViewModel shell) : base(shell)
     {
@@ -71,12 +77,21 @@ public sealed class RecoveryManagerViewModel : PageViewModel
             if (p is not null) Destination = p;
         });
         StartCommand = new AsyncCommand(RunAsync, () => DestinationOk && Jobs.Any(j => j.Job.State == JobState.Queued) && Session.HasSource, HandleError);
-        CancelCommand = new RelayCommand(() => StartCommand.Cancel(), () => StartCommand.IsRunning);
         ClearCommand = new RelayCommand(() => { Jobs.Clear(); Session.Queue.Clear(); Summary = ""; OnPropertyChanged(nameof(TotalText)); StartCommand.Raise(); },
             () => !StartCommand.IsRunning);
-        StartCommand.PropertyChanged += (_, _) => { CancelCommand.Raise(); ClearCommand.Raise(); };
+        StartCommand.PropertyChanged += (_, _) => ClearCommand.Raise();
         OpenDestinationCommand = new RelayCommand(() => Services.Shell.OpenFolder(Destination), () => Directory.Exists(Destination));
         OpenReportFolderCommand = new RelayCommand(() => Services.Shell.ShowInFolder(ReportPath!), () => ReportPath is not null);
+        ExportReportCommand = new RelayCommand(ExportReport, () => Jobs.Any(j => j.IsFinished) && !StartCommand.IsRunning);
+        StartCommand.PropertyChanged += (_, _) => ExportReportCommand.Raise();
+        PauseCommand = new RelayCommand(() =>
+        {
+            if (_running is null) return;
+            if (_running.IsPaused) _running.Resume(); else _running.Pause();
+        }, () => StartCommand.IsRunning);
+        StartCommand.PropertyChanged += (_, _) => PauseCommand.Raise();
+        CancelCommand = new RelayCommand(() => { _running?.Resume(); StartCommand.Cancel(); }, () => StartCommand.IsRunning);
+        StartCommand.PropertyChanged += (_, _) => CancelCommand.Raise();
     }
 
     public override void OnNavigatedTo() => ValidateDestination();
@@ -129,6 +144,12 @@ public sealed class RecoveryManagerViewModel : PageViewModel
         var pending = Jobs.Where(j => j.Job.State == JobState.Queued).Select(j => j.Job).ToList();
         var rows = Jobs.ToDictionary(j => j.Job);
         var queue = new RecoveryQueue(Services.History);
+        _running = queue;
+        queue.PausedChanged += paused => Services.Dispatcher.Post(() =>
+        {
+            IsPaused = paused;
+            Summary = paused ? "Paused. The current file is held between blocks; press Resume to continue." : "Recovering...";
+        });
         queue.JobChanged += job => Services.Dispatcher.Post(() => { if (rows.TryGetValue(job, out var r)) r.Update(); });
         var progress = new Progress<(RecoveryJob Job, double Overall)>(p =>
         {
@@ -136,13 +157,34 @@ public sealed class RecoveryManagerViewModel : PageViewModel
             if (rows.TryGetValue(p.Job, out var r)) r.Update();
         });
         Summary = $"Recovering {pending.Count} file(s)...";
+        Services.Log.Info($"recovery started: {pending.Count} file(s) from {src.Path} to {Destination}");
         var result = await Task.Run(() => queue.Run(pending, src, Session.FsSession, Destination, progress, ct), CancellationToken.None);
+        _running = null;
+        IsPaused = false;
         OverallProgress = 1;
         foreach (var r in Jobs) r.Update();
         ReportPath = result.ReportPath;
         Summary = $"Recovered {result.Succeeded} verified, {result.Warnings} with warnings, {result.Failed} failed, {result.Skipped} skipped." +
                   (result.ReportPath is null ? "" : " A report was written next to the recovered files.");
         Session.Status = Summary;
+        Services.Log.Info("recovery finished: " + Summary);
+        foreach (var j in pending.Where(j => j.State is JobState.Failed))
+            Services.Log.Warn($"recovery failed: {j.RelativePath}: {j.Message}");
         StartCommand.Raise();
+        ExportReportCommand.Raise();
+    }
+
+    private void ExportReport()
+    {
+        string? path = Services.Dialogs.SaveReportFile("Export recovery report", $"arsh_recovery_report_{DateTime.Now:yyyyMMdd_HHmm}.pdf");
+        if (path is null) return;
+        try
+        {
+            var jobs = Jobs.Select(j => j.Job).ToList();
+            ReportWriter.Write(ReportBuilders.Recovery(jobs, Session.SourceTitle, Destination), path);
+            Summary += $" Report saved to {path}.";
+            Services.Log.Info("recovery report exported: " + path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Error = "Could not save the report: " + ex.Message; }
     }
 }

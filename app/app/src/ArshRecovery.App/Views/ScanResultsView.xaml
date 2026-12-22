@@ -19,15 +19,21 @@
         <ContentControl Grid.Row="1" Content="{Binding}" ContentTemplate="{StaticResource ErrorBanner}" />
 
         <WrapPanel Grid.Row="2" Margin="0,0,0,10">
-            <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}" ToolTip="Search by name or path" Margin="0,0,10,6"
+            <TextBox Width="240" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=300}" Margin="0,0,10,6"
+                     ToolTip="Search by name or folder path. Type .docx or *.pdf to search by extension."
                      AutomationProperties.Name="Search" />
             <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.Categories}" SelectedItem="{Binding Category}" Margin="0,0,10,6" />
             <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.Origins}" SelectedItem="{Binding Origin}" Margin="0,0,10,6" />
             <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.StatusFilters}" SelectedItem="{Binding StatusFilter}" Margin="0,0,16,6"
                       ToolTip="Show only files with this recovery status" AutomationProperties.Name="Status filter" />
+            <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.SizeFilters}" SelectedItem="{Binding SizeFilter}" Margin="0,0,10,6"
+                      ToolTip="Filter by file size" AutomationProperties.Name="Size filter" />
+            <ComboBox ItemsSource="{x:Static vm:ScanResultsViewModel.DateFilters}" SelectedItem="{Binding DateFilter}" Margin="0,0,16,6"
+                      ToolTip="Filter by last-modified date (files found by Deep Scan have no date)" AutomationProperties.Name="Date filter" />
             <CheckBox Content="Deleted only" IsChecked="{Binding DeletedOnly}" />
             <CheckBox Content="Hide unrecoverable" IsChecked="{Binding HideUnrecoverable}" />
             <CheckBox Content="Hide duplicates" IsChecked="{Binding HideDuplicates}" />
+            <Button Content="Reset filters" Command="{Binding ResetFiltersCommand}" Margin="8,0,0,6" Padding="10,4" />
         </WrapPanel>
 
         <Grid Grid.Row="3">
@@ -93,7 +99,7 @@
                     <DataGridTextColumn Header="Folder" Binding="{Binding Folder, Mode=OneWay}" Width="1.4*" IsReadOnly="True" />
                     <DataGridTextColumn Header="Type" Binding="{Binding Type, Mode=OneWay}" Width="55" IsReadOnly="True" />
                     <DataGridTextColumn Header="Size" Binding="{Binding SizeText, Mode=OneWay}" Width="80" IsReadOnly="True" SortMemberPath="Size" />
-                    <DataGridTextColumn Header="Modified" Binding="{Binding Modified, Mode=OneWay}" Width="120" IsReadOnly="True" />
+                    <DataGridTextColumn Header="Modified" Binding="{Binding Modified, Mode=OneWay}" Width="120" IsReadOnly="True" SortMemberPath="ModifiedUnix" />
                     <DataGridTextColumn Header="Source" Binding="{Binding Origin, Mode=OneWay}" Width="85" IsReadOnly="True" />
                     <DataGridTemplateColumn Header="Status" Width="150" SortMemberPath="RecoveryStatus">
                         <DataGridTemplateColumn.CellTemplate>
@@ -136,6 +142,7 @@
                 <Button Content="Select none" Command="{Binding SelectNoneCommand}" />
                 <Button Content="Verify (deep)" Command="{Binding VerifySelectedCommand}" ToolTip="Reads every byte of the selected deleted files, measures real vs zero-filled data and validates the file structure" />
                 <Button Content="Preview" Command="{Binding PreviewCommand}" />
+                <Button Content="Export report..." Command="{Binding ExportReportCommand}" ToolTip="Saves the files shown (with their status and measured data) as PDF or CSV" />
                 <Button Style="{StaticResource PrimaryButton}" Content="Recover selected" Command="{Binding RecoverSelectedCommand}" Margin="0" />
             </StackPanel>
         </DockPanel>

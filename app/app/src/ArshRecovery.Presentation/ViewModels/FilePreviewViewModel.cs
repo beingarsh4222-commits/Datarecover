@@ -30,9 +30,9 @@ public sealed class FilePreviewViewModel : PageViewModel
         }
     }
     public byte[]? ImageBytes => _preview?.Kind == PreviewKind.Image ? _preview.Bytes : null;
-    public string TextContent => _preview?.Kind is PreviewKind.Text or PreviewKind.Hex ? _preview.Text : "";
+    public string TextContent => _preview?.Kind is PreviewKind.Text or PreviewKind.Hex or PreviewKind.Document ? _preview.Text : "";
     public bool IsImage => _preview?.Kind == PreviewKind.Image;
-    public bool IsText => _preview?.Kind is PreviewKind.Text or PreviewKind.Hex;
+    public bool IsText => _preview?.Kind is PreviewKind.Text or PreviewKind.Hex or PreviewKind.Document;
     public string InfoText { get => _info; set => SetProperty(ref _info, value); }
     public ObservableCollection<InfoRow> Metadata { get; } = new();
 
@@ -82,6 +82,8 @@ public sealed class FilePreviewViewModel : PageViewModel
             if (f.Modified > 0) Metadata.Add(new("Modified", Formatting.UnixTime(f.Modified)));
             Metadata.Add(new("Data extents", f.Resident ? "resident in MFT record" : $"{f.ExtentCount} extent(s)"));
             if (f.AssumedContiguous) Metadata.Add(new("Cluster map", "reconstructed (contiguous assumption)"));
+            if (f.Stream) Metadata.Add(new("Alternate data stream", "a hidden NTFS stream attached to the file before the ':'"));
+            if (f.CompressionUnit > 0) Metadata.Add(new("NTFS compression", $"LZNT1, {f.CompressionUnit / 1024} KB units; decompressed and checked unit by unit"));
         }
         if (it.Carved is { } c)
         {
@@ -93,8 +95,7 @@ public sealed class FilePreviewViewModel : PageViewModel
         Metadata.Add(new("Verification", it.VerificationText));
         if (!string.IsNullOrEmpty(it.Note)) Metadata.Add(new("Notes", it.Note));
 
-        int max = Math.Max(64, Services.Settings.PreviewMaxKb) * 1024;
-        int want = (int)Math.Min((ulong)max, it.Size);
+        int want = PreviewService.BytesWanted(it.Type, it.Size, Services.Settings.PreviewMaxKb);
         if (want == 0) { InfoText = "Empty file."; return; }
         byte[] bytes = await Task.Run(() =>
             it.Fs is not null
@@ -105,6 +106,7 @@ public sealed class FilePreviewViewModel : PageViewModel
         {
             PreviewKind.Image => "Image preview (decoded in memory; the file is not opened or executed).",
             PreviewKind.Text => Preview.Truncated ? "Text preview (first part of the file)." : "Text preview.",
+            PreviewKind.Document => Preview.Title + " - read safely in memory; the file is not opened by another program.",
             _ => $"Hex view of the first {Formatting.Bytes((ulong)Math.Min(bytes.Length, 65536))}." +
                  (PreviewService.KindFor(it.Type) == PreviewKind.Image ? " Image too large for full preview." : ""),
         };

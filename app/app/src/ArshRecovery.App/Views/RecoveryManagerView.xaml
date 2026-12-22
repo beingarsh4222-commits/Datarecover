@@ -72,7 +72,9 @@
             <TextBlock DockPanel.Dock="Left" Text="{Binding TotalText}" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button Content="Show report" Command="{Binding OpenReportFolderCommand}" />
+                <Button Content="Export report..." Command="{Binding ExportReportCommand}" ToolTip="Saves the results of this recovery as PDF or CSV" />
                 <Button Content="Clear queue" Command="{Binding ClearCommand}" />
+                <Button Content="{Binding PauseText}" Command="{Binding PauseCommand}" ToolTip="Pauses between 1 MB blocks; nothing is lost" />
                 <Button Content="Cancel" Command="{Binding CancelCommand}" />
                 <Button Style="{StaticResource SuccessButton}" Content="Start recovery" Command="{Binding StartCommand}" Margin="0" />
             </StackPanel>

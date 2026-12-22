@@ -35,6 +35,40 @@
                 </StackPanel>
             </Border>
 
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource H2}" Text="Lost Partition Scan" />
+                    <TextBox Style="{StaticResource SelectableMuted}" Text="{Binding LostStatusText, Mode=OneWay}" Margin="0,0,0,10" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Search for lost partitions" Command="{Binding LostSearchCommand}"
+                                ToolTip="Reads the whole disk looking for deleted or damaged partitions. Nothing is written." />
+                        <Button Content="Cancel" Command="{Binding LostCancelCommand}" />
+                    </StackPanel>
+                    <ProgressBar Value="{Binding LostProgress, Mode=OneWay}" Margin="0,10,0,0"
+                                 Visibility="{Binding LostSearchCommand.IsRunning, Converter={StaticResource BoolToVis}}" />
+                    <ItemsControl ItemsSource="{Binding LostPartitions}" Margin="0,10,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,6">
+                                    <StackPanel>
+                                        <TextBlock>
+                                            <Run Text="{Binding Fs, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource OrangeBrush}" />
+                                            <Run Text="  at offset " Foreground="{StaticResource MutedBrush}" /><Run Text="{Binding Offset, Mode=OneWay, StringFormat=N0}" />
+                                            <Run Text="  size " Foreground="{StaticResource MutedBrush}" /><Run Text="{Binding Length, Mode=OneWay, StringFormat=N0}" />
+                                            <Run Text=" bytes" Foreground="{StaticResource MutedBrush}" />
+                                        </TextBlock>
+                                        <TextBox Style="{StaticResource SelectableMuted}" FontSize="12"
+                                                 Text="{Binding StateText, Mode=OneWay}" />
+                                        <TextBox Style="{StaticResource SelectableMuted}" FontSize="12"
+                                                 Text="{Binding Evidence, Mode=OneWay, StringFormat='Evidence: {0}'}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <ItemsControl ItemsSource="{Binding Warnings}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
