@@ -71,6 +71,12 @@ ARSH_API void ARSH_CALL arsh_close(arsh_source* src);
 /* Size, sector sizes, partition table and detected filesystems. */
 ARSH_API int ARSH_CALL arsh_source_info(arsh_source* src, char** out_json);
 
+/* Lost partition search over [start, end) of the source (end 0 = whole source).
+ * Returns {"partitions":[{offset,length,fs,label,found_by,in_table,table_index,
+ * overlaps_table,truncated,evidence}],"cancelled":bool}. Read-only. */
+ARSH_API int ARSH_CALL arsh_find_partitions(arsh_source* src, uint64_t start, uint64_t end, arsh_progress_cb progress,
+                                            void* user, char** out_json);
+
 /* Reads raw bytes (preview of carved files). len <= 16 MiB. */
 ARSH_API int ARSH_CALL arsh_read(arsh_source* src, uint64_t offset, void* buf, uint32_t len, uint32_t* out_read);
 

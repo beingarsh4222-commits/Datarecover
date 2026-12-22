@@ -52,7 +52,8 @@ inline std::vector<uint8_t> read_entry(arsh::BlockDevice& vol, const arsh::FsEnt
 
 // Checks every file in the manifest: found, correct deleted flag and size,
 // and the bytes read through the parsed metadata hash to the original.
-inline void check_fs_fixture(const std::string& fixture, arsh::BlockDevice& vol, const arsh::FsScanResult& res) {
+inline void check_fs_fixture(const std::string& fixture, arsh::BlockDevice& vol, const arsh::FsScanResult& res,
+                             int min_deleted = 5) {
     auto rows = manifest(fixture, "file");
     ASSERT_GT(rows.size(), 5u);
     int deleted_checked = 0;
@@ -70,7 +71,7 @@ inline void check_fs_fixture(const std::string& fixture, arsh::BlockDevice& vol,
         EXPECT_EQ(sha(data), row.f[5]) << "recovered bytes differ from the original";
         if (deleted) ++deleted_checked;
     }
-    EXPECT_GE(deleted_checked, 5);
+    EXPECT_GE(deleted_checked, min_deleted);
 }
 
 } // namespace th

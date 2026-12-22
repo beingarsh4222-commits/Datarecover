@@ -62,13 +62,31 @@ public:
     // When true, unreadable sectors are zero-filled instead of failing.
     void set_tolerant(bool t) { tolerant_ = t; }
 
+    // NTFS LZNT1-compressed streams: the logical (decompressed) data is
+    // produced one compression unit at a time.
+    bool is_compressed() const { return e_.compression_unit != 0 && !e_.resident; }
+    uint64_t unit_count() const;
+    // Bytes of real (non-sparse) clusters backing unit k: 0 = sparse (all
+    // zeros by definition), == unit size = stored uncompressed, else compressed.
+    uint64_t unit_allocated(uint64_t k) const;
+    // Units whose compressed data failed to decode (zero-filled when tolerant).
+    uint64_t corrupt_units() const { return corrupt_units_; }
+
 private:
+    bool read_compressed(uint64_t off, uint8_t* out, size_t len);
+    bool decode_unit(uint64_t k);
+    // Reads raw (on-disk) bytes at logical raw offset; returns bytes that were unreadable.
+    bool read_raw(uint64_t off, uint8_t* out, size_t len, uint64_t* bad);
+
     BlockDevice& d_;
     const FsEntry& e_;
     uint64_t size_;
     uint64_t unreadable_ = 0;
     bool tolerant_ = false;
     bool gone_ = false;
+    std::vector<uint8_t> unit_;
+    uint64_t unit_idx_ = UINT64_MAX;
+    uint64_t corrupt_units_ = 0;
 };
 
 class MemorySource : public Source {

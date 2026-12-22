@@ -11,41 +11,63 @@
 
 namespace arsh {
 
-Fat32Boot parse_fat32_boot(const uint8_t* sector, size_t len) {
+Fat32Boot parse_fat_boot(const uint8_t* sector, size_t len) {
     ByteView v(sector, len);
-    require(len >= 512 && v.u16le(510) == 0xAA55, "FAT32 boot signature missing");
+    require(len >= 512 && v.u16le(510) == 0xAA55, "FAT boot signature missing");
     Fat32Boot b;
     b.bytes_per_sector = v.u16le(11);
     require(b.bytes_per_sector >= 512 && b.bytes_per_sector <= 4096 && is_power_of_two(b.bytes_per_sector),
-            "FAT32 bytes per sector invalid");
+            "FAT bytes per sector invalid");
     b.sectors_per_cluster = v.u8(13);
-    require(b.sectors_per_cluster && is_power_of_two(b.sectors_per_cluster), "FAT32 sectors per cluster invalid");
+    require(b.sectors_per_cluster && is_power_of_two(b.sectors_per_cluster), "FAT sectors per cluster invalid");
     b.cluster_size = b.bytes_per_sector * b.sectors_per_cluster;
-    require(b.cluster_size <= (1u << 21), "FAT32 cluster too large");
+    require(b.cluster_size <= (1u << 21), "FAT cluster too large");
     b.reserved_sectors = v.u16le(14);
     b.num_fats = v.u8(16);
-    require(b.reserved_sectors > 0 && b.num_fats >= 1 && b.num_fats <= 4, "FAT32 reserved/FAT count invalid");
-    require(v.u16le(17) == 0 && v.u16le(22) == 0, "not FAT32 (root entries / FAT16 size set)");
+    require(b.reserved_sectors > 0 && b.num_fats >= 1 && b.num_fats <= 4, "FAT reserved/FAT count invalid");
+    uint32_t root_entries = v.u16le(17);
     b.total_sectors = v.u16le(19) ? v.u16le(19) : v.u32le(32);
-    b.fat_sectors = v.u32le(36);
-    require(b.fat_sectors > 0, "FAT32 FAT size zero");
-    b.root_cluster = v.u32le(44);
+    uint32_t fat16_size = v.u16le(22);
+    b.fat_sectors = fat16_size ? fat16_size : v.u32le(36);
+    require(b.fat_sectors > 0, "FAT size zero");
     b.fat_offset = uint64_t(b.reserved_sectors) * b.bytes_per_sector;
-    uint64_t data_sec = checked_add(b.reserved_sectors, checked_mul(b.num_fats, b.fat_sectors));
-    require(data_sec < b.total_sectors, "FAT32 data region beyond volume");
+    uint64_t root_sectors = (uint64_t(root_entries) * 32 + b.bytes_per_sector - 1) / b.bytes_per_sector;
+    uint64_t fat_end = checked_add(b.reserved_sectors, checked_mul(b.num_fats, b.fat_sectors));
+    uint64_t data_sec = checked_add(fat_end, root_sectors);
+    require(data_sec < b.total_sectors, "FAT data region beyond volume");
     b.data_offset = checked_mul(data_sec, b.bytes_per_sector);
     uint64_t clusters = (b.total_sectors - data_sec) / b.sectors_per_cluster;
-    uint64_t fat_capacity = checked_mul(b.fat_sectors, b.bytes_per_sector) / 4;
-    require(clusters >= 1 && fat_capacity >= 2, "FAT32 geometry invalid");
-    clusters = std::min<uint64_t>(clusters, fat_capacity - 2);
-    require(clusters <= 0x0FFFFFF5, "FAT32 cluster count too large");
-    b.cluster_count = uint32_t(clusters);
-    require(b.root_cluster >= 2 && b.root_cluster < b.cluster_count + 2, "FAT32 root cluster invalid");
-    if (v.u8(66) == 0x29) {
-        std::string l(reinterpret_cast<const char*>(sector + 71), 11);
-        while (!l.empty() && l.back() == ' ') l.pop_back();
-        b.label = l;
+    // FAT32 is identified by its BPB layout (no fixed root directory, 32-bit
+    // FAT size), as the Windows and Linux drivers do; small FAT32 volumes made
+    // with mkfs -F 32 exist. FAT12 vs FAT16 is decided by the cluster count.
+    if (root_entries == 0 && fat16_size == 0) b.fat_bits = 32;
+    else b.fat_bits = clusters < 4085 ? 12 : 16;
+    if (b.fat_bits == 32) {
+        b.root_cluster = v.u32le(44);
+    } else {
+        require(root_entries > 0, "FAT12/16 volume without root directory entries");
+        b.root_dir_offset = checked_mul(fat_end, b.bytes_per_sector);
+        b.root_dir_bytes = root_entries * 32;
     }
+    uint64_t fat_capacity = checked_mul(b.fat_sectors, b.bytes_per_sector) * 8 / uint64_t(b.fat_bits);
+    require(clusters >= 1 && fat_capacity >= 2, "FAT geometry invalid");
+    clusters = std::min<uint64_t>(clusters, fat_capacity - 2);
+    require(clusters <= 0x0FFFFFF5, "FAT cluster count too large");
+    b.cluster_count = uint32_t(clusters);
+    if (b.fat_bits == 32)
+        require(b.root_cluster >= 2 && b.root_cluster < b.cluster_count + 2, "FAT32 root cluster invalid");
+    size_t lab = b.fat_bits == 32 ? 71 : 43, sig = b.fat_bits == 32 ? 66 : 38;
+    if (v.u8(sig) == 0x29) {
+        std::string l(reinterpret_cast<const char*>(sector + lab), 11);
+        while (!l.empty() && l.back() == ' ') l.pop_back();
+        if (l != "NO NAME") b.label = l;
+    }
+    return b;
+}
+
+Fat32Boot parse_fat32_boot(const uint8_t* sector, size_t len) {
+    Fat32Boot b = parse_fat_boot(sector, len);
+    require(b.fat_bits == 32, "not FAT32 (root entries / FAT16 size set)");
     return b;
 }
 
@@ -66,16 +88,16 @@ public:
 
     FsScanResult run() {
         FsScanResult res;
-        res.kind = FsKind::FAT32;
         auto bs = read_bytes(dev_, 0, 512);
         try {
-            b_ = parse_fat32_boot(bs.data(), bs.size());
+            b_ = parse_fat_boot(bs.data(), bs.size());
         } catch (const ParseError&) {
-            // FAT32 keeps a backup boot sector at sector 6.
+            // FAT32 keeps a backup boot sector at sector 6 (FAT12/16 have none).
             auto bk = read_bytes(dev_, 6 * 512, 512);
             b_ = parse_fat32_boot(bk.data(), bk.size());
             res.warnings.push_back("primary FAT32 boot sector damaged; using backup at sector 6");
         }
+        res.kind = b_.fat_bits == 32 ? FsKind::FAT32 : b_.fat_bits == 16 ? FsKind::FAT16 : FsKind::FAT12;
         res.cluster_size = b_.cluster_size;
         res.total_clusters = b_.cluster_count;
         res.label = b_.label;
@@ -88,7 +110,7 @@ private:
     void load_fat(FsScanResult& res) {
         size_t entries = size_t(b_.cluster_count) + 2;
         fat_.assign(entries, 0);
-        size_t bytes = entries * 4;
+        size_t bytes = (entries * size_t(b_.fat_bits) + 7) / 8;
         std::vector<uint8_t> buf(bytes);
         bool ok = false;
         for (uint32_t copy = 0; copy < b_.num_fats && !ok; ++copy) {
@@ -102,9 +124,24 @@ private:
             }
         }
         require(ok, "no readable FAT copy");
-        for (size_t i = 0; i < entries; ++i)
-            fat_[i] = (uint32_t(buf[4 * i]) | (uint32_t(buf[4 * i + 1]) << 8) | (uint32_t(buf[4 * i + 2]) << 16) |
-                       (uint32_t(buf[4 * i + 3]) << 24)) & 0x0FFFFFFF;
+        // Entries are normalised to FAT32 values so the chain logic is shared:
+        // end-of-chain >= FAT_EOC, bad cluster == FAT_BAD.
+        for (size_t i = 0; i < entries; ++i) {
+            uint32_t x;
+            if (b_.fat_bits == 32) {
+                x = (uint32_t(buf[4 * i]) | (uint32_t(buf[4 * i + 1]) << 8) | (uint32_t(buf[4 * i + 2]) << 16) |
+                     (uint32_t(buf[4 * i + 3]) << 24)) & 0x0FFFFFFF;
+            } else if (b_.fat_bits == 16) {
+                x = uint32_t(buf[2 * i]) | (uint32_t(buf[2 * i + 1]) << 8);
+                if (x >= 0xFFF8) x = FAT_EOC; else if (x == 0xFFF7) x = FAT_BAD;
+            } else {
+                size_t o = i + i / 2;
+                uint32_t w = uint32_t(buf[o]) | (uint32_t(buf[o + 1]) << 8);
+                x = (i & 1) ? (w >> 4) : (w & 0x0FFF);
+                if (x >= 0xFF8) x = FAT_EOC; else if (x == 0xFF7) x = FAT_BAD;
+            }
+            fat_[i] = x;
+        }
     }
 
     bool valid_cluster(uint64_t c) const { return c >= 2 && c < uint64_t(b_.cluster_count) + 2; }
@@ -170,9 +207,15 @@ private:
     void walk(FsScanResult& res) {
         std::deque<Dir> queue;
         std::vector<uint32_t> cl;
-        if (!chain(b_.root_cluster, cl, 1u << 20)) res.warnings.push_back("root directory chain is damaged");
-        queue.push_back({to_extents(cl), "", false, 0});
-        std::set<uint64_t> seen{cluster_offset(b_.root_cluster)};
+        std::set<uint64_t> seen;
+        if (b_.fat_bits == 32) {
+            if (!chain(b_.root_cluster, cl, 1u << 20)) res.warnings.push_back("root directory chain is damaged");
+            queue.push_back({to_extents(cl), "", false, 0});
+            seen.insert(cluster_offset(b_.root_cluster));
+        } else {
+            // FAT12/16: fixed-size root directory region before the data area.
+            queue.push_back({{Extent{b_.root_dir_offset, b_.root_dir_bytes, false}}, "", false, 0});
+        }
         uint64_t dirs_done = 0;
         while (!queue.empty()) {
             Dir d = std::move(queue.front());
@@ -215,7 +258,8 @@ private:
             ent.path = d.path + "\\" + ent.name;
             ent.is_dir = attr & 0x10;
             ent.deleted = deleted;
-            uint32_t start = (uint32_t(e[21]) << 24 | uint32_t(e[20]) << 16 | uint32_t(e[27]) << 8 | e[26]);
+            uint32_t start = uint32_t(e[27]) << 8 | e[26];
+            if (b_.fat_bits == 32) start |= (uint32_t(e[21]) << 24 | uint32_t(e[20]) << 16);
             ent.size = ent.is_dir ? 0 : (uint32_t(e[28]) | uint32_t(e[29]) << 8 | uint32_t(e[30]) << 16 | uint32_t(e[31]) << 24);
             ent.created = dos_time(uint16_t(e[16] | e[17] << 8), uint16_t(e[14] | e[15] << 8));
             ent.modified = dos_time(uint16_t(e[24] | e[25] << 8), uint16_t(e[22] | e[23] << 8));
@@ -336,9 +380,11 @@ private:
 
 } // namespace
 
-FsScanResult scan_fat32(BlockDevice& volume, const ProgressFn& progress) {
+FsScanResult scan_fat(BlockDevice& volume, const ProgressFn& progress) {
     Fat32Scanner s(volume, progress);
     return s.run();
 }
+
+FsScanResult scan_fat32(BlockDevice& volume, const ProgressFn& progress) { return scan_fat(volume, progress); }
 
 } // namespace arsh

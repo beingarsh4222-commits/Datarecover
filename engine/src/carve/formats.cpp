@@ -4,6 +4,7 @@
 #include "formats.hpp"
 #include "../common/bytes.hpp"
 #include "../common/crc32.hpp"
+#include "../common/inflate.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -60,6 +61,348 @@ uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) 
 uint64_t le64(const uint8_t* p) { return uint64_t(le32(p)) | (uint64_t(le32(p + 4)) << 32); }
 uint64_t be64(const uint8_t* p) { return (uint64_t(be32(p)) << 32) | be32(p + 4); }
 
+// ---------------------------------------------------------------- image decoding checks
+// These decode the compressed pixel data (without producing pixels) to prove
+// that it is complete and consistent. A file whose headers look right but
+// whose image data was zeroed, overwritten or cut is reported as Corrupted.
+
+namespace img {
+
+struct JpegHuff { uint8_t bits[17] = {}; uint8_t vals[256] = {}; int maxcode[18] = {}; int valptr[17] = {}; int mincode[17] = {}; bool ok = false; };
+
+void jpeg_build(JpegHuff& h) {
+    int code = 0, k = 0;
+    for (int l = 1; l <= 16; ++l) {
+        h.valptr[l] = k;
+        h.mincode[l] = code;
+        code += h.bits[l];
+        k += h.bits[l];
+        h.maxcode[l] = h.bits[l] ? code - 1 : -1;
+        code <<= 1;
+    }
+    h.maxcode[17] = INT32_MAX;
+    h.ok = true;
+}
+
+class JpegBits {
+public:
+    JpegBits(BufferedSource& s, uint64_t pos, uint64_t end) : s_(s), pos_(pos), end_(end) {}
+    // Returns -1 at a marker / end of data.
+    int bit() {
+        if (cnt_ == 0) {
+            if (marker_) return -1;
+            if (pos_ >= end_) { marker_ = true; return -1; }
+            const uint8_t* p = s_.peek(pos_, 1);
+            if (!p) { marker_ = true; return -1; }
+            uint8_t b = *p;
+            if (b == 0xFF) {
+                const uint8_t* q = s_.peek(pos_ + 1, 1);
+                if (!q) { marker_ = true; return -1; }
+                if (*q == 0x00) { pos_ += 2; }
+                else if (*q == 0xFF) { ++pos_; return bit(); }
+                else { marker_ = true; marker_pos_ = pos_; return -1; }
+            } else {
+                ++pos_;
+            }
+            cur_ = b; cnt_ = 8;
+        }
+        --cnt_;
+        return (cur_ >> cnt_) & 1;
+    }
+    bool bits(int n, int& v) { v = 0; for (int i = 0; i < n; ++i) { int b = bit(); if (b < 0) return false; v = (v << 1) | b; } return true; }
+    bool decode(const JpegHuff& h, int& sym) {
+        int code = 0;
+        for (int l = 1; l <= 16; ++l) {
+            int b = bit();
+            if (b < 0) return false;
+            code = (code << 1) | b;
+            if (h.maxcode[l] >= 0 && code <= h.maxcode[l] && code >= h.mincode[l]) {
+                int idx = h.valptr[l] + code - h.mincode[l];
+                if (idx < 0 || idx > 255) return false;
+                sym = h.vals[idx];
+                return true;
+            }
+        }
+        return false; // no code of any length matches: invalid data
+    }
+    // After a restart interval / scan: drop padding bits, expect a marker.
+    bool at_marker(uint8_t& m, uint64_t& mpos) {
+        cnt_ = 0;
+        if (!marker_) {
+            // Skip fill bytes; the next byte must start a marker.
+            const uint8_t* p = s_.peek(pos_, 2);
+            if (!p || p[0] != 0xFF) return false;
+            marker_pos_ = pos_;
+        }
+        uint64_t q = marker_pos_;
+        while (true) {
+            const uint8_t* p = s_.peek(q, 2);
+            if (!p || p[0] != 0xFF) return false;
+            if (p[1] == 0xFF) { ++q; continue; }
+            m = p[1]; mpos = q;
+            return true;
+        }
+    }
+    void restart_after(uint64_t mpos) { pos_ = mpos + 2; cnt_ = 0; marker_ = false; }
+    uint64_t pos() const { return pos_; }
+
+private:
+    BufferedSource& s_;
+    uint64_t pos_, end_;
+    uint8_t cur_ = 0;
+    int cnt_ = 0;
+    bool marker_ = false;
+    uint64_t marker_pos_ = 0;
+};
+
+// Baseline/extended sequential JPEG: decodes every MCU of every scan.
+// Returns an empty string on success, otherwise what is wrong.
+std::string jpeg_check(BufferedSource& s, uint64_t len, bool& progressive) {
+    progressive = false;
+    JpegHuff dc[4], ac[4];
+    struct Comp { int id = 0, h = 1, v = 1; } comps[4];
+    int ncomp = 0, width = 0, height = 0, hmax = 1, vmax = 1, restart = 0;
+    bool frame = false;
+    uint64_t pos = 2;
+    int scans = 0;
+    while (pos + 2 <= len) {
+        const uint8_t* p = s.peek(pos, 2);
+        if (!p) return "read error";
+        if (p[0] != 0xFF) return "marker expected at offset " + std::to_string(pos);
+        uint8_t m = p[1];
+        if (m == 0xFF) { ++pos; continue; }
+        if (m == 0xD9) return scans ? std::string() : "no scan decoded";
+        if (pos + 4 > len || !(p = s.peek(pos, 4))) return "segment header cut off";
+        uint16_t sl = be16(p + 2);
+        if (sl < 2) return "bad segment length";
+        std::vector<uint8_t> seg(sl - 2);
+        if (!seg.empty() && !s.read(pos + 4, seg.data(), seg.size())) return "read error";
+        uint64_t next = pos + 2 + sl;
+        if (m == 0xC2 || m == 0xC3 || (m >= 0xC5 && m <= 0xCF && m != 0xC8 && m != 0xCC)) { progressive = true; return {}; }
+        if (m == 0xC0 || m == 0xC1) {
+            if (seg.size() < 6) return "SOF too short";
+            height = be16(&seg[1]); width = be16(&seg[3]); ncomp = seg[5];
+            if (ncomp < 1 || ncomp > 4 || seg.size() < 6u + 3u * size_t(ncomp) || width == 0) return "SOF invalid";
+            if (height == 0) return "image height 0 (DNL) not supported";
+            for (int i = 0; i < ncomp; ++i) {
+                comps[i].id = seg[6 + 3 * i];
+                comps[i].h = seg[7 + 3 * i] >> 4; comps[i].v = seg[7 + 3 * i] & 15;
+                if (comps[i].h < 1 || comps[i].h > 4 || comps[i].v < 1 || comps[i].v > 4) return "bad sampling factors";
+                hmax = std::max(hmax, comps[i].h); vmax = std::max(vmax, comps[i].v);
+            }
+            frame = true;
+        } else if (m == 0xC4) {
+            size_t q = 0;
+            while (q < seg.size()) {
+                uint8_t tc = seg[q] >> 4, th = seg[q] & 15;
+                if (tc > 1 || th > 3 || q + 17 > seg.size()) return "DHT invalid";
+                JpegHuff& h = tc ? ac[th] : dc[th];
+                h = JpegHuff{};
+                int total = 0;
+                for (int l = 1; l <= 16; ++l) { h.bits[l] = seg[q + l]; total += h.bits[l]; }
+                if (total > 256 || q + 17 + size_t(total) > seg.size()) return "DHT invalid";
+                std::memcpy(h.vals, &seg[q + 17], size_t(total));
+                jpeg_build(h);
+                q += 17 + size_t(total);
+            }
+        } else if (m == 0xDD) {
+            if (seg.size() < 2) return "DRI invalid";
+            restart = be16(&seg[0]);
+        } else if (m == 0xDA) {
+            if (!frame) return "scan before frame header";
+            if (seg.empty()) return "SOS invalid";
+            int ns = seg[0];
+            if (ns < 1 || ns > 4 || seg.size() < 1u + 2u * size_t(ns)) return "SOS invalid";
+            struct SC { int ci, td, ta; } sc[4];
+            for (int i = 0; i < ns; ++i) {
+                int cid = seg[1 + 2 * i], ci = -1;
+                for (int k = 0; k < ncomp; ++k) if (comps[k].id == cid) ci = k;
+                if (ci < 0) return "scan references unknown component";
+                sc[i] = {ci, seg[2 + 2 * i] >> 4, seg[2 + 2 * i] & 15};
+                if (sc[i].td > 3 || sc[i].ta > 3 || !dc[sc[i].td].ok || !ac[sc[i].ta].ok) return "scan uses missing Huffman table";
+            }
+            // Number of MCUs and blocks per MCU.
+            uint64_t mcux, mcuy;
+            int blocks_per[4];
+            if (ns == 1) {
+                const Comp& c = comps[sc[0].ci];
+                int cw = (width * c.h + hmax - 1) / hmax, chh = (height * c.v + vmax - 1) / vmax;
+                mcux = uint64_t((cw + 7) / 8); mcuy = uint64_t((chh + 7) / 8);
+                blocks_per[0] = 1;
+            } else {
+                mcux = uint64_t((width + 8 * hmax - 1) / (8 * hmax));
+                mcuy = uint64_t((height + 8 * vmax - 1) / (8 * vmax));
+                for (int i = 0; i < ns; ++i) blocks_per[i] = comps[sc[i].ci].h * comps[sc[i].ci].v;
+            }
+            uint64_t total = mcux * mcuy;
+            if (total > (1ull << 26)) return "image too large to check";
+            JpegBits br(s, next, len);
+            int pred[4] = {0, 0, 0, 0};
+            int rst_expect = 0;
+            for (uint64_t mcu = 0; mcu < total; ++mcu) {
+                if (restart && mcu && mcu % uint64_t(restart) == 0) {
+                    uint8_t mk; uint64_t mp;
+                    if (!br.at_marker(mk, mp) || mk != 0xD0 + rst_expect)
+                        return "restart marker missing in scan data at MCU " + std::to_string(mcu) + " (data damaged)";
+                    rst_expect = (rst_expect + 1) & 7;
+                    br.restart_after(mp);
+                    std::fill(pred, pred + 4, 0);
+                }
+                for (int i = 0; i < ns; ++i) {
+                    for (int b = 0; b < blocks_per[i]; ++b) {
+                        int t, v;
+                        if (!br.decode(dc[sc[i].td], t) || t > 11 || !br.bits(t, v))
+                            return "invalid or missing image data at MCU " + std::to_string(mcu) + " of " + std::to_string(total);
+                        for (int k = 1; k < 64;) {
+                            int rs;
+                            if (!br.decode(ac[sc[i].ta], rs))
+                                return "invalid or missing image data at MCU " + std::to_string(mcu) + " of " + std::to_string(total);
+                            int r = rs >> 4, sz = rs & 15;
+                            if (sz == 0) { if (r == 15) { k += 16; continue; } break; }
+                            k += r;
+                            if (k > 63 || !br.bits(sz, v)) return "invalid coefficient data at MCU " + std::to_string(mcu);
+                            ++k;
+                        }
+                    }
+                }
+            }
+            uint8_t mk; uint64_t mp;
+            if (!br.at_marker(mk, mp)) return "image data does not end at a marker (extra or damaged data)";
+            ++scans;
+            pos = mp;
+            continue;
+        }
+        pos = next;
+    }
+    return "end of image not reached";
+}
+
+// PNG: inflates the concatenated IDAT stream and checks every scanline's
+// filter byte and the exact decompressed size.
+std::string png_check(BufferedSource& s, uint64_t len) {
+    const uint8_t* ih = s.peek(16, 13);
+    if (!ih) return "IHDR unreadable";
+    uint32_t w = be32(ih), h = be32(ih + 4);
+    int depth = ih[8], ctype = ih[9], interlace = ih[12];
+    int chans = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
+    if (!chans || w == 0 || h == 0 || !(depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)) return "IHDR invalid";
+    uint64_t bpp_bits = uint64_t(chans) * uint64_t(depth);
+    auto raw_size = [&](uint64_t pw, uint64_t ph) { return pw && ph ? ph * (1 + (pw * bpp_bits + 7) / 8) : 0; };
+    uint64_t expect = 0;
+    if (interlace == 0) expect = raw_size(w, h);
+    else {
+        static const int sx[7] = {0, 4, 0, 2, 0, 1, 0}, sy[7] = {0, 0, 4, 0, 2, 0, 1}, dx[7] = {8, 8, 4, 4, 2, 2, 1}, dy[7] = {8, 8, 8, 4, 4, 2, 2};
+        for (int p = 0; p < 7; ++p)
+            expect += raw_size((w + uint64_t(dx[p]) - 1 - uint64_t(sx[p])) / uint64_t(dx[p]) * (w > uint64_t(sx[p])),
+                               (h + uint64_t(dy[p]) - 1 - uint64_t(sy[p])) / uint64_t(dy[p]) * (h > uint64_t(sy[p])));
+    }
+    if (expect == 0 || expect > (512ull << 20)) return "image too large to check";
+    std::vector<uint8_t> z;
+    uint64_t pos = 8;
+    while (pos + 12 <= len) {
+        const uint8_t* c = s.peek(pos, 8);
+        if (!c) return "read error";
+        uint32_t cl = be32(c);
+        if (std::memcmp(c + 4, "IDAT", 4) == 0) {
+            if (z.size() + cl > (256ull << 20)) return "image data too large to check";
+            size_t o = z.size();
+            z.resize(o + cl);
+            if (cl && !s.read(pos + 8, z.data() + o, cl)) return "read error";
+        }
+        if (std::memcmp(c + 4, "IEND", 4) == 0) break;
+        pos += 12ull + cl;
+    }
+    if (z.size() < 2) return "no image data (IDAT) present";
+    if ((z[0] & 0x0F) != 8 || ((uint32_t(z[0]) << 8) | z[1]) % 31 != 0) return "image data stream header invalid";
+    std::vector<uint8_t> out;
+    InflateStatus st = inflate_raw(z.data() + 2, z.size() - 2, out, size_t(expect) + 1);
+    if (st != InflateStatus::Ok) return std::string("image data cannot be decompressed: ") + inflate_status_name(st);
+    if (out.size() != expect)
+        return "image data holds " + std::to_string(out.size()) + " bytes, " + std::to_string(expect) + " expected (incomplete image)";
+    if (interlace == 0) {
+        uint64_t stride = 1 + (uint64_t(w) * bpp_bits + 7) / 8;
+        for (uint64_t r = 0; r < h; ++r)
+            if (out[size_t(r * stride)] > 4) return "invalid scanline filter in row " + std::to_string(r);
+    }
+    return {};
+}
+
+// GIF: LZW-decodes every frame and checks that it yields all its pixels.
+std::string gif_check(BufferedSource& s, uint64_t len) {
+    const uint8_t* p = s.peek(0, 13);
+    if (!p) return "header unreadable";
+    uint64_t pos = 13;
+    if (p[10] & 0x80) pos += 3ull * (1ull << ((p[10] & 7) + 1));
+    int frames = 0;
+    std::vector<uint8_t> data;
+    while (pos < len) {
+        const uint8_t* b = s.peek(pos, 1);
+        if (!b) return "read error";
+        if (*b == 0x3B) return frames ? std::string() : "no image frames";
+        if (*b == 0x21) {
+            pos += 2;
+            for (;;) { const uint8_t* n = s.peek(pos, 1); if (!n) return "read error"; pos += 1u + *n; if (*n == 0) break; }
+            continue;
+        }
+        if (*b != 0x2C) return "invalid block";
+        const uint8_t* d = s.peek(pos, 10);
+        if (!d) return "read error";
+        uint64_t fw = le16(d + 5), fh = le16(d + 7);
+        pos += 10;
+        if (d[9] & 0x80) pos += 3ull * (1ull << ((d[9] & 7) + 1));
+        const uint8_t* mcs = s.peek(pos, 1);
+        if (!mcs) return "read error";
+        int min_code = *mcs;
+        if (min_code < 2 || min_code > 8) return "invalid LZW code size";
+        ++pos;
+        data.clear();
+        for (;;) {
+            const uint8_t* n = s.peek(pos, 1);
+            if (!n) return "read error";
+            if (*n == 0) { ++pos; break; }
+            size_t o = data.size();
+            data.resize(o + *n);
+            if (!s.read(pos + 1, data.data() + o, *n)) return "read error";
+            pos += 1u + *n;
+        }
+        // LZW decode, counting output pixels only.
+        const int clear = 1 << min_code, eoi = clear + 1;
+        int size = min_code + 1, next = eoi + 1, prev = -1;
+        std::vector<uint16_t> len_of(4096, 0);
+        for (int i = 0; i < clear; ++i) len_of[size_t(i)] = 1;
+        uint64_t pixels = 0, need = fw * fh;
+        uint32_t acc = 0; int nbits = 0;
+        size_t ip = 0;
+        bool ended = false;
+        while (!ended) {
+            while (nbits < size && ip < data.size()) { acc |= uint32_t(data[ip++]) << nbits; nbits += 8; }
+            if (nbits < size) break;
+            int code = int(acc & ((1u << size) - 1));
+            acc >>= size; nbits -= size;
+            if (code == clear) { size = min_code + 1; next = eoi + 1; prev = -1; continue; }
+            if (code == eoi) { ended = true; break; }
+            int outlen;
+            if (code < next && len_of[size_t(code)]) outlen = len_of[size_t(code)];
+            else if (code == next && prev >= 0) outlen = len_of[size_t(prev)] + 1;
+            else return "invalid LZW code in frame " + std::to_string(frames + 1) + " (image data damaged)";
+            pixels += uint64_t(outlen);
+            if (prev >= 0 && next < 4096) {
+                len_of[size_t(next)] = uint16_t(len_of[size_t(prev)] + 1);
+                ++next;
+                if (next == (1 << size) && size < 12) ++size;
+            }
+            prev = code;
+        }
+        if (pixels < need)
+            return "frame " + std::to_string(frames + 1) + " has " + std::to_string(pixels) + " of " + std::to_string(need) +
+                   " pixels (image data incomplete)";
+        ++frames;
+    }
+    return "trailer not found";
+}
+
+} // namespace img
+
 // ---------------------------------------------------------------- JPEG
 Validation v_jpeg(BufferedSource& s, uint64_t max) {
     const FileType T = FileType::JPG;
@@ -78,7 +421,17 @@ Validation v_jpeg(BufferedSource& s, uint64_t max) {
         if (m == 0xFF) { ++pos; continue; }
         if (m == 0xD9) {
             uint64_t len = pos + 2;
-            if (sof && sos) return make(T, Verification::StructureValid, len, 90);
+            if (sof && sos) {
+                bool progressive = false;
+                std::string bad = img::jpeg_check(s, len, progressive);
+                if (!bad.empty()) {
+                    Validation r = make(T, Verification::Corrupted, len, 10, "JPEG image data: " + bad);
+                    r.fragmented = true;
+                    return r;
+                }
+                return progressive ? make(T, Verification::StructureValid, len, 90, "progressive JPEG: structure verified (image data not decoded)")
+                                   : make(T, Verification::StructureValid, len, 97, "all image data decoded");
+            }
             return make(T, Verification::HeaderValid, len, 55, "EOI found but frame/scan header missing");
         }
         if (m == 0xD8) return truncated(T, pos, "nested SOI marker (fragmented)", true);
@@ -145,8 +498,13 @@ Validation v_png(BufferedSource& s, uint64_t max) {
                                          " (fragmented or overwritten)", true);
         }
         if (std::memcmp(h + 4, "IEND", 4) == 0) {
-            Validation r = make(T, Verification::StructureValid, end, 97);
-            return r;
+            std::string bad = img::png_check(s, end);
+            if (!bad.empty()) {
+                Validation r = make(T, Verification::Corrupted, end, 10, "PNG image data: " + bad);
+                r.fragmented = true;
+                return r;
+            }
+            return make(T, Verification::StructureValid, end, 98, "all image data decoded");
         }
         pos = end;
     }
@@ -176,7 +534,16 @@ Validation v_gif(BufferedSource& s, uint64_t max) {
     for (int guard = 0; guard < 1000000 && pos < max; ++guard) {
         const uint8_t* b = s.peek(pos, 1);
         if (!b) return truncated(T, pos, "read error");
-        if (b[0] == 0x3B) return make(T, Verification::StructureValid, pos + 1, images ? 90 : 60);
+        if (b[0] == 0x3B) {
+            if (!images) return make(T, Verification::HeaderValid, pos + 1, 60, "GIF without image frames");
+            std::string bad = img::gif_check(s, pos + 1);
+            if (!bad.empty()) {
+                Validation r = make(T, Verification::Corrupted, pos + 1, 10, "GIF image data: " + bad);
+                r.fragmented = true;
+                return r;
+            }
+            return make(T, Verification::StructureValid, pos + 1, 95, "all frames decoded");
+        }
         if (b[0] == 0x21) {
             pos += 2;
             if (!skip_sub(pos)) return truncated(T, std::min(pos, max), "extension block truncated");
@@ -302,6 +669,57 @@ Validation v_tiff(BufferedSource& s, uint64_t max) {
     return make(T, Verification::StructureValid, maxend, 80);
 }
 
+// Walks a classic "xref" table and checks that every in-use entry points to
+// "<num> <gen> obj". Returns the number of bad entries.
+int check_pdf_xref(BufferedSource& s, uint64_t at, uint64_t end, int& checked, std::string& why) {
+    uint64_t pos = at + 4;
+    int bad = 0;
+    auto skip_ws = [&]() { for (;;) { const uint8_t* c = s.peek(pos, 1); if (!c || !std::isspace(*c)) return; ++pos; } };
+    auto read_num = [&](uint64_t& v) -> bool {
+        skip_ws();
+        v = 0;
+        int digits = 0;
+        for (;;) { const uint8_t* c = s.peek(pos, 1); if (!c || !std::isdigit(*c) || digits > 12) break; v = v * 10 + uint64_t(*c - '0'); ++pos; ++digits; }
+        return digits > 0;
+    };
+    for (int sections = 0; sections < 10000 && checked < 50000; ++sections) {
+        skip_ws();
+        const uint8_t* c = s.peek(pos, 7);
+        if (!c || std::memcmp(c, "trailer", 7) == 0) break;
+        uint64_t first, count;
+        if (!read_num(first) || !read_num(count)) { why = "malformed xref subsection"; return bad + 1; }
+        skip_ws();
+        for (uint64_t k = 0; k < count && checked < 50000; ++k) {
+            const uint8_t* e = s.peek(pos, 18);
+            if (!e) { why = "xref table truncated"; return bad + 1; }
+            uint64_t off = 0;
+            for (int d = 0; d < 10; ++d) off = off * 10 + uint64_t(e[d] - '0');
+            char kind = char(e[17]);
+            pos += 18;
+            skip_ws();
+            if (kind != 'n' || off == 0) continue;
+            ++checked;
+            uint64_t obj = first + k;
+            bool ok = false;
+            if (off < end) {
+                const uint8_t* o = s.peek(off, size_t(std::min<uint64_t>(40, end - off)));
+                if (o) {
+                    std::string h(reinterpret_cast<const char*>(o), size_t(std::min<uint64_t>(40, end - off)));
+                    std::string want = std::to_string(obj) + " ";
+                    ok = h.rfind(want, 0) == 0 && h.find("obj") != std::string::npos;
+                }
+            }
+            if (!ok) { ++bad; if (why.empty()) why = "object " + std::to_string(obj) + " not found"; }
+        }
+    }
+    return bad;
+}
+
+bool has_root(BufferedSource& s, uint64_t from, uint64_t end) {
+    const char root[] = "/Root";
+    return s.find(from, end, root, 5) != UINT64_MAX;
+}
+
 // ---------------------------------------------------------------- PDF
 Validation v_pdf(BufferedSource& s, uint64_t max) {
     const FileType T = FileType::PDF;
@@ -346,8 +764,26 @@ Validation v_pdf(BufferedSource& s, uint64_t max) {
             while (i < avail && std::isdigit(d[i]) && v < (uint64_t(1) << 50)) v = v * 10 + (d[i++] - '0');
             if (i > st && v < end) {
                 const uint8_t* x = s.peek(v, 4);
-                if (x && (std::memcmp(x, "xref", 4) == 0 || std::isdigit(x[0])))
-                    return make(T, Verification::StructureValid, end, 90);
+                if (x && std::memcmp(x, "xref", 4) == 0) {
+                    std::string why;
+                    int checked = 0, bad = check_pdf_xref(s, v, end, checked, why);
+                    if (bad > 0) {
+                        Validation r = make(T, Verification::Corrupted, end, 15,
+                                            std::to_string(bad) + " of " + std::to_string(checked) + " objects missing at their recorded offsets (" + why + ")");
+                        r.fragmented = true;
+                        return r;
+                    }
+                    if (!has_root(s, v, end)) return make(T, Verification::HeaderValid, end, 60, "trailer has no /Root");
+                    return make(T, Verification::StructureValid, end, 95, std::to_string(checked) + " objects verified via cross-reference table");
+                }
+                if (x && std::isdigit(x[0])) {
+                    // Cross-reference stream (PDF 1.5+): the pointer must reach an XRef object.
+                    const uint8_t* o = s.peek(v, size_t(std::min<uint64_t>(1024, end - v)));
+                    std::string head(reinterpret_cast<const char*>(o), o ? size_t(std::min<uint64_t>(1024, end - v)) : 0);
+                    if (head.find(" obj") != std::string::npos && head.find("/XRef") != std::string::npos)
+                        return make(T, Verification::StructureValid, end, 90, "cross-reference stream located");
+                    return make(T, Verification::Corrupted, end, 15, "startxref does not point to a cross-reference object");
+                }
             }
         }
     }
@@ -412,6 +848,137 @@ Validation v_ole(BufferedSource& s, uint64_t max) {
     }
     if (!root) return truncated(t, len, "directory root entry not found (fragmented?)", true);
     return make(t, Verification::StructureValid, len, 90);
+}
+
+// Light XML well-formedness check: balanced start/end tags, no stray '<'.
+bool xml_balanced(const std::vector<uint8_t>& x) {
+    std::vector<std::string> stack;
+    size_t i = 0, n = x.size();
+    if (n >= 3 && x[0] == 0xEF && x[1] == 0xBB && x[2] == 0xBF) i = 3;
+    bool root = false;
+    while (i < n) {
+        if (x[i] != '<') { ++i; continue; }
+        auto starts = [&](const char* t) { size_t l = std::strlen(t); return i + l <= n && std::memcmp(&x[i], t, l) == 0; };
+        auto skip_to = [&](const char* t) {
+            size_t l = std::strlen(t);
+            for (size_t j = i; j + l <= n; ++j) if (std::memcmp(&x[j], t, l) == 0) { i = j + l; return true; }
+            return false;
+        };
+        if (starts("<?")) { if (!skip_to("?>")) return false; continue; }
+        if (starts("<!--")) { if (!skip_to("-->")) return false; continue; }
+        if (starts("<![CDATA[")) { if (!skip_to("]]>")) return false; continue; }
+        if (starts("<!")) { if (!skip_to(">")) return false; continue; }
+        size_t j = i + 1;
+        bool closing = j < n && x[j] == '/';
+        if (closing) ++j;
+        size_t name_start = j;
+        while (j < n && x[j] != '>' && x[j] != '/' && x[j] != ' ' && x[j] != '\t' && x[j] != '\r' && x[j] != '\n') ++j;
+        std::string name(reinterpret_cast<const char*>(&x[name_start]), j - name_start);
+        if (name.empty()) return false;
+        char quote = 0;
+        while (j < n && (quote || x[j] != '>')) {
+            if (!quote && (x[j] == '"' || x[j] == '\'')) quote = char(x[j]);
+            else if (quote && x[j] == uint8_t(quote)) quote = 0;
+            ++j;
+        }
+        if (j >= n) return false;
+        bool self_close = x[j - 1] == '/';
+        if (closing) {
+            if (stack.empty() || stack.back() != name) return false;
+            stack.pop_back();
+        } else if (!self_close) {
+            stack.push_back(name);
+            root = true;
+        } else {
+            root = true;
+        }
+        if (stack.size() > 4096) return false;
+        i = j + 1;
+    }
+    return root && stack.empty();
+}
+
+struct ZipCheck {
+    bool corrupted = false;
+    bool unverifiable = false; // encrypted / unsupported compression in some entries
+    std::string note;
+    uint32_t entries = 0, verified = 0;
+};
+
+// Decompresses every entry listed in the central directory and verifies its
+// CRC-32 and size. For OOXML documents the required parts must exist and the
+// main XML parts must be complete.
+ZipCheck check_zip_contents(BufferedSource& s, uint64_t cd_start, uint64_t cd_end, FileType t) {
+    ZipCheck r;
+    const uint64_t kMaxEntry = 256ull << 20, kMaxTotal = 1ull << 30;
+    uint64_t total = 0;
+    std::vector<uint8_t> comp, out;
+    std::set<std::string> names;
+    std::string main_part = t == FileType::DOCX ? "word/document.xml" : t == FileType::XLSX ? "xl/workbook.xml"
+                          : t == FileType::PPTX ? "ppt/presentation.xml" : "";
+    for (uint64_t pos = cd_start; pos + 46 <= cd_end && r.entries < 100000;) {
+        const uint8_t* c = s.peek(pos, 46);
+        if (!c || le32(c) != 0x02014b50) break;
+        uint16_t flags = le16(c + 8), method = le16(c + 10), nlen = le16(c + 28), xlen = le16(c + 30), klen = le16(c + 32);
+        uint32_t crc = le32(c + 16);
+        uint64_t csize = le32(c + 20), usize = le32(c + 24), loff = le32(c + 42);
+        const uint8_t* nm = s.peek(pos + 46, nlen);
+        std::string name = nm ? std::string(reinterpret_cast<const char*>(nm), nlen) : std::string();
+        if (xlen && (csize == 0xFFFFFFFFu || usize == 0xFFFFFFFFu || loff == 0xFFFFFFFFu)) {
+            const uint8_t* x = s.peek(pos + 46 + nlen, xlen);
+            for (uint32_t o = 0; x && o + 4 <= xlen;) {
+                uint16_t id = le16(x + o), sz = le16(x + o + 2);
+                if (id == 0x0001) {
+                    uint32_t q = o + 4;
+                    if (usize == 0xFFFFFFFFu && q + 8 <= o + 4u + sz) { usize = le64(x + q); q += 8; }
+                    if (csize == 0xFFFFFFFFu && q + 8 <= o + 4u + sz) { csize = le64(x + q); q += 8; }
+                    if (loff == 0xFFFFFFFFu && q + 8 <= o + 4u + sz) { loff = le64(x + q); }
+                    break;
+                }
+                o += 4u + sz;
+            }
+        }
+        pos += 46ull + nlen + xlen + klen;
+        ++r.entries;
+        names.insert(name);
+        if (!name.empty() && name.back() == '/') { ++r.verified; continue; } // directory entry
+        if (flags & 1) { r.unverifiable = true; continue; }                   // encrypted
+        if (method != 0 && method != 8) { r.unverifiable = true; continue; }  // e.g. deflate64 / bzip2
+        if (csize > kMaxEntry || usize > kMaxEntry || total + usize > kMaxTotal) { r.unverifiable = true; continue; }
+        const uint8_t* l = s.peek(loff, 30);
+        if (!l || le32(l) != 0x04034b50) { r.corrupted = true; r.note = "local header missing for '" + name + "'"; break; }
+        uint64_t data = loff + 30 + le16(l + 26) + le16(l + 28);
+        comp.resize(size_t(csize));
+        if (csize && !s.read(data, comp.data(), comp.size())) { r.corrupted = true; r.note = "data unreadable for '" + name + "'"; break; }
+        if (method == 0) {
+            out = comp;
+        } else {
+            InflateStatus st = inflate_raw(comp.data(), comp.size(), out, size_t(usize) + 1);
+            if (st != InflateStatus::Ok) {
+                r.corrupted = true;
+                r.note = std::string("'") + name + "': " + inflate_status_name(st);
+                break;
+            }
+        }
+        total += out.size();
+        if (out.size() != usize || crc32(out.data(), out.size()) != crc) {
+            r.corrupted = true;
+            r.note = "CRC/size mismatch in '" + name + "' (content damaged or overwritten)";
+            break;
+        }
+        if ((name == main_part || name == "[Content_Types].xml") && !xml_balanced(out)) {
+            r.corrupted = true;
+            r.note = "'" + name + "' is not complete XML";
+            break;
+        }
+        ++r.verified;
+    }
+    if (!r.corrupted && !main_part.empty()) {
+        for (const char* req : {"[Content_Types].xml", "_rels/.rels"})
+            if (!names.count(req)) { r.corrupted = true; r.note = std::string("required part '") + req + "' missing"; }
+        if (!r.corrupted && !names.count(main_part)) { r.corrupted = true; r.note = "required part '" + main_part + "' missing"; }
+    }
+    return r;
 }
 
 // ---------------------------------------------------------------- ZIP / OOXML
@@ -504,7 +1071,19 @@ Validation v_zip(BufferedSource& s, uint64_t max) {
             if (len > max) return truncated(type(), max, "comment beyond limit");
             bool consistent = (cdoff == 0xFFFFFFFFu || cdoff == cd_start || (cd_start == UINT64_MAX && cd_count == 0)) &&
                               (total == 0xFFFF || total == cd_count) && cd_count >= entries;
-            if (consistent) return make(type(), Verification::StructureValid, len, 92);
+            if (consistent) {
+                uint64_t cd_end = std::min<uint64_t>(pos, max);
+                ZipCheck zc = check_zip_contents(s, cd_start == UINT64_MAX ? pos : cd_start, cd_end, type());
+                if (zc.corrupted) {
+                    Validation r = make(type(), Verification::Corrupted, len, 15, zc.note);
+                    r.fragmented = true;
+                    return r;
+                }
+                if (zc.unverifiable)
+                    return make(type(), Verification::HeaderValid, len, 70, "some entries are encrypted or use unsupported compression; their content was not verified");
+                return make(type(), Verification::StructureValid, len, 97,
+                            std::to_string(zc.verified) + " entries decompressed, CRC-32 verified");
+            }
             return make(type(), Verification::HeaderValid, len, 55, "central directory does not match local entries");
         } else {
             return entries ? truncated(type(), pos, "record structure broken (fragmented or overwritten)", true)
@@ -994,5 +1573,7 @@ Validation validate_file(FileType claimed, Source& src, uint64_t max_len) {
         return truncated(t, 0, std::string("malformed: ") + e.what(), true);
     }
 }
+
+bool xml_well_formed(const std::vector<uint8_t>& x) { return xml_balanced(x); }
 
 } // namespace arsh

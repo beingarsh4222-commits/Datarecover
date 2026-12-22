@@ -123,6 +123,7 @@ struct Attr {
     uint16_t flags = 0;
     ByteView value;       // resident value
     uint64_t start_vcn = 0, last_vcn = 0, alloc_size = 0, real_size = 0, init_size = 0;
+    uint8_t cu_shift = 0;  // compression unit = 2^cu_shift clusters
     ByteView runs;        // non-resident run list bytes
 };
 
@@ -161,6 +162,7 @@ std::vector<Attr> parse_attributes(const uint8_t* rec, size_t rec_len) {
             at.start_vcn = a.u64le(16);
             at.last_vcn = a.u64le(24);
             uint16_t roff = a.u16le(32);
+            at.cu_shift = a.u8(34);
             at.alloc_size = a.u64le(40);
             at.real_size = a.u64le(48);
             at.init_size = a.u64le(56);
@@ -313,10 +315,26 @@ private:
         bool has_data = false, resident = false, compressed = false, encrypted = false;
         std::vector<uint8_t> resident_data;
         uint64_t real_size = 0, init_size = 0;
+        uint32_t cu_bytes = 0;
         std::vector<NtfsRun> runs;
+        struct Stream {
+            bool resident = false, compressed = false, encrypted = false;
+            std::vector<uint8_t> resident_data;
+            uint64_t real_size = 0, init_size = 0;
+            uint32_t cu_bytes = 0;
+            std::vector<NtfsRun> runs;
+        };
+        std::map<std::string, Stream> streams; // named $DATA attributes (alternate data streams)
         std::vector<uint64_t> ext_records; // from $ATTRIBUTE_LIST
         std::string error;
     };
+
+    // Compression unit in bytes for an LZNT1-compressed attribute (0 if unusable).
+    uint32_t cu_bytes(const Attr& a) const {
+        if (!(a.flags & 0x0001) || a.cu_shift == 0 || a.cu_shift > 8) return 0;
+        uint64_t b = (uint64_t(1) << a.cu_shift) * boot_.cluster_size;
+        return b <= (1u << 20) ? uint32_t(b) : 0; // NTFS only compresses with clusters <= 4 KiB (unit 64 KiB)
+    }
 
     static int ns_rank(uint8_t ns) {
         switch (ns) { case 1: return 3; case 3: return 3; case 0: return 2; case 2: return 1; default: return 0; }
@@ -353,7 +371,20 @@ private:
                 } else {
                     auto r = ntfs_decode_runs(a.runs.data(), a.runs.size(), a.start_vcn, boot_.total_clusters);
                     p.runs.insert(p.runs.end(), r.begin(), r.end());
-                    if (a.start_vcn == 0) { p.real_size = a.real_size; p.init_size = a.init_size; }
+                    if (a.start_vcn == 0) { p.real_size = a.real_size; p.init_size = a.init_size; p.cu_bytes = cu_bytes(a); }
+                }
+            } else if (a.type == ATTR_DATA) {
+                Parsed::Stream& st = p.streams[a.name];
+                st.compressed = st.compressed || (a.flags & 0x0001);
+                st.encrypted = st.encrypted || (a.flags & 0x4000);
+                if (!a.nonresident) {
+                    st.resident = true;
+                    st.resident_data.assign(a.value.data(), a.value.data() + a.value.size());
+                    st.real_size = st.init_size = a.value.size();
+                } else {
+                    auto r = ntfs_decode_runs(a.runs.data(), a.runs.size(), a.start_vcn, boot_.total_clusters);
+                    st.runs.insert(st.runs.end(), r.begin(), r.end());
+                    if (a.start_vcn == 0) { st.real_size = a.real_size; st.init_size = a.init_size; st.cu_bytes = cu_bytes(a); }
                 }
             } else if (a.type == ATTR_ATTR_LIST && base) {
                 std::vector<uint8_t> list;
@@ -402,7 +433,9 @@ private:
             if ((ev.u64le(32) & 0xFFFFFFFFFFFFULL) != index) continue; // not ours (reused)
             try { absorb_attrs(parse_attributes(ext.data(), ext.size()), p, false, r); } catch (const ParseError&) {}
         }
-        std::sort(p.runs.begin(), p.runs.end(), [](const NtfsRun& a, const NtfsRun& b) { return a.vcn < b.vcn; });
+        auto by_vcn = [](const NtfsRun& a, const NtfsRun& b) { return a.vcn < b.vcn; };
+        std::sort(p.runs.begin(), p.runs.end(), by_vcn);
+        for (auto& kv : p.streams) std::sort(kv.second.runs.begin(), kv.second.runs.end(), by_vcn);
         p.ok = true;
         return p;
     }
@@ -492,43 +525,75 @@ private:
             e.path = build_path(e.id, e.orphan);
             if (e.path.rfind("\\$Extend", 0) == 0) continue;
             if (!e.is_dir) {
-                e.size = p.real_size;
-                e.compressed = p.compressed;
-                e.encrypted = p.encrypted;
-                if (p.init_size < p.real_size) e.valid_size = p.init_size;
-                if (p.resident) {
-                    e.resident = true;
-                    e.resident_data = std::move(p.resident_data);
-                } else {
-                    uint64_t conflict = 0, total = 0;
-                    for (auto& r : p.runs) {
-                        Extent x;
-                        x.sparse = r.sparse;
-                        x.offset = r.sparse ? 0 : r.lcn * boot_.cluster_size;
-                        x.length = r.length * boot_.cluster_size;
-                        e.extents.push_back(x);
-                        if (e.deleted && !r.sparse) {
-                            for (uint64_t c = 0; c < r.length; ++c) {
-                                ++total;
-                                if (cluster_allocated(r.lcn + c)) ++conflict;
-                            }
-                        }
-                    }
-                    uint64_t have = 0;
-                    for (auto& x : e.extents) have += x.length;
-                    if (have < e.size) e.note = "data runs cover less than file size";
-                    if (conflict) {
-                        e.alloc_conflict = true;
-                        e.note = std::to_string(conflict) + " of " + std::to_string(total) +
-                                 " clusters are now allocated to other files (likely overwritten)";
-                    }
-                }
-                if (e.compressed) e.note = "NTFS-compressed stream (raw recovery not supported)";
-                if (e.encrypted) e.note = "EFS-encrypted stream (cannot be decrypted)";
+                fill_data(e, p.real_size, p.init_size, p.resident, std::move(p.resident_data), p.runs, p.compressed,
+                          p.cu_bytes, p.encrypted);
+            }
+            std::vector<FsEntry> streams;
+            for (auto& kv : p.streams) {
+                const auto& st = kv.second;
+                FsEntry se;
+                se.id = e.id;
+                se.parent_id = e.parent_id;
+                se.name = e.name + ":" + kv.first;
+                se.path = e.path + ":" + kv.first;
+                se.deleted = e.deleted;
+                se.created = e.created;
+                se.modified = e.modified;
+                se.orphan = e.orphan;
+                se.is_stream = true;
+                fill_data(se, st.real_size, st.init_size, st.resident, std::vector<uint8_t>(st.resident_data), st.runs,
+                          st.compressed, st.cu_bytes, st.encrypted);
+                se.note = (se.note.empty() ? "" : se.note + "; ") + "alternate data stream of " + e.name;
+                streams.push_back(std::move(se));
             }
             res.entries.push_back(std::move(e));
+            for (auto& se : streams) res.entries.push_back(std::move(se));
         }
         if (progress_) progress_(record_count_, record_count_);
+    }
+
+    void fill_data(FsEntry& e, uint64_t real, uint64_t init, bool resident, std::vector<uint8_t>&& rdata,
+                   const std::vector<NtfsRun>& runs, bool compressed, uint32_t cu, bool encrypted) {
+        e.size = real;
+        e.compressed = compressed;
+        e.encrypted = encrypted;
+        if (init < real && !compressed) e.valid_size = init;
+        if (resident) {
+            e.resident = true;
+            e.resident_data = std::move(rdata);
+            // A resident value is stored uncompressed even on compressed volumes.
+            e.compressed = false;
+        } else {
+            uint64_t conflict = 0, total = 0;
+            for (auto& r : runs) {
+                Extent x;
+                x.sparse = r.sparse;
+                x.offset = r.sparse ? 0 : r.lcn * boot_.cluster_size;
+                x.length = r.length * boot_.cluster_size;
+                e.extents.push_back(x);
+                if (e.deleted && !r.sparse) {
+                    for (uint64_t c = 0; c < r.length; ++c) {
+                        ++total;
+                        if (cluster_allocated(r.lcn + c)) ++conflict;
+                    }
+                }
+            }
+            uint64_t have = 0;
+            for (auto& x : e.extents) have += x.length;
+            if (have < e.size && !compressed) e.note = "data runs cover less than file size";
+            if (conflict) {
+                e.alloc_conflict = true;
+                e.note = std::to_string(conflict) + " of " + std::to_string(total) +
+                         " clusters are now allocated to other files (likely overwritten)";
+            }
+            if (e.compressed) {
+                e.compression_unit = cu;
+                std::string n = cu ? "NTFS-compressed (LZNT1), decompressed during recovery"
+                                   : "NTFS-compressed with an unsupported compression unit";
+                e.note = e.note.empty() ? n : e.note + "; " + n;
+            }
+        }
+        if (e.encrypted) e.note = "EFS-encrypted stream (cannot be decrypted)";
     }
 
     BlockDevice& dev_;

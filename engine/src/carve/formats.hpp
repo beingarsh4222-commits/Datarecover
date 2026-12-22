@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include "../fs/types.hpp"
 #include "source.hpp"
 #include <cstdint>
@@ -33,6 +34,9 @@ FileType match_signature(const uint8_t* head, size_t len);
 // of `src`, reading no further than `max_len`. When `t` is Unknown the type is
 // detected from the signature. Never throws on malformed data.
 Validation validate_file(FileType t, Source& src, uint64_t max_len);
+
+// Light XML completeness check (balanced tags) used for OOXML parts.
+bool xml_well_formed(const std::vector<uint8_t>& xml);
 
 // Default maximum carve size per type.
 uint64_t default_max_size(FileType t);
