@@ -1,19 +1,20 @@
 # ARSH SSD RECOVERY PRO
 
 Independent Windows 11 data-recovery application: a native C++20 recovery engine
-(own NTFS / FAT32 / exFAT parsers, file carving, disk imaging, verified recovery)
+(own NTFS / FAT12/16/32 / exFAT / ext2/3/4 / HFS+ parsers, APFS and ReFS identification,
+lost partition search, file carving, disk imaging, verified recovery)
 behind a C ABI, and a WPF (.NET 10, MVVM) desktop application.
 
 No third-party or commercial recovery engines are used, and the app does not
 wrap Windows File Recovery. Windows APIs are used only to enumerate disks and
 read sectors.
 
-> **Status:** the native engine and all application logic are implemented and
-> pass their automated tests (149 native + 35 managed tests). The WPF views,
-> the Windows raw-disk code paths and the MSI installer **have not yet been
-> built or run on Windows**. See [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
-> Per the project rules, the release is **not declared complete** until
-> `tools\build_release.ps1` passes on a Windows 11 machine.
+> **Status (1.1.0):** the native engine and all application logic pass their
+> automated tests here (215 native + 81 managed tests, sanitizer-clean). The
+> 1.0 build passed on Windows (GitHub Actions); the 1.1 WPF views and MSI must
+> be built and checked on Windows again. See [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
+> Per the project rules, the release is **not declared complete** until it is
+> built and tested on Windows 11 hardware.
 
 ---
 
@@ -24,6 +25,10 @@ read sectors.
 | Drive access | Physical disk enumeration (`IOCTL_STORAGE_QUERY_PROPERTY`, geometry, alignment, seek-penalty → SSD, TRIM), USB / external detection, volume ↔ disk mapping, logical / physical sector sizes. Sources are opened `GENERIC_READ` only; the engine's device interface has **no write method**. |
 | Consent & privileges | Per-disk consent dialog. The engine refuses raw devices without `ARSH_OPEN_CONSENT_GIVEN`. The app runs `asInvoker` and restarts elevated only when a physical disk is opened. |
 | Disk imaging | Sector-by-sector imaging, configurable block size, per-sector retry on errors, zero-filled bad-sector map and log, pause / resume (the SHA-256 state is checkpointed), image verification, recovery from images. |
+| Recovery status | Every file gets a measured status: **Verified**, **Partially recoverable**, **Corrupted**, **Zero-filled** (SSD TRIM), **Metadata only** or **Unrecoverable**, with the exact real / zero-filled / unreadable / missing byte counts and an evidence-based confidence. Office files (every ZIP entry CRC-checked), PDFs (every cross-reference object checked), JPEG/PNG/GIF (image data fully decoded) get content-level checks. |
+| More filesystems | NTFS LZNT1-compressed files (decompressed unit by unit) and alternate data streams; FAT12/FAT16; ext2/3/4 (extents and block maps; deleted files rebuilt from the ext4 journal); HFS+/HFSX (catalog and extents overflow B-trees, deleted records from node free space); APFS and ReFS identified with volume names and encryption state. |
+| Lost Partition Scan | Finds NTFS, FAT and exFAT volumes missing from the partition table, including ones whose primary boot sector is destroyed (via backup boot sectors), verified by their metadata. |
+| Reports & diagnostics | PDF and CSV reports for scans, recoveries and history; size/date/extension/status filters saved between sessions; daily diagnostic log, crash reports, a troubleshooting .zip export. |
 | Quick Scan | NTFS: boot sector + backup, MFT via `$MFT` data runs, fixups, attributes, `$ATTRIBUTE_LIST`, resident and non-resident data, `$Bitmap` reuse detection, deleted records, directory reconstruction with sequence checks and `$Orphans`. FAT32: BPB + backup, FAT, chains with loop detection, deleted entries, deleted LFN recovery via checksum. exFAT: boot-region checksum + backup, allocation bitmap, FAT, entry sets (live and deleted), `NoFatChain`, `ValidDataLength`. |
 | Deep Scan | Sector-aligned signature scan with structural validators for JPG, PNG, GIF, BMP, TIFF, PDF, DOC/XLS/PPT, DOCX/XLSX/PPTX, ZIP, RAR4/RAR5, 7Z, MP4, MOV, AVI, MKV, MP3, WAV and TXT. Validators find the real end of each file, verify CRCs, and flag fragmentation, duplicates (SHA-256) and confidence. Unreadable sectors are skipped and counted. Scans are resumable after pause, crash or disconnection. |
 | Verification | Nothing is labelled recoverable before its contents are checked: TRIM-zeroed data, signature mismatches (overwritten), reused clusters and compressed or encrypted streams are detected and shown. |
@@ -47,6 +52,8 @@ app/
   tests/ArshRecovery.Tests      xUnit tests (unit + engine interop + view-model workflows)
 installer/                      WiX v5 MSI (Package.wxs, .wixproj)
 tools/make_fixtures.py          Regenerates fixtures with real mkntfs/ntfs-3g, mtools, exfat-fuse
+tools/make_fixtures_phase2.py   NTFS compression/streams (ntfs-3g), FAT12/16, lost-partition disk
+tools/make_fixtures_phase5.py   ext4/ext2 written and deleted by the Linux kernel; HFS+ (see hfsplus_build.py)
 tools/build_release.ps1         Build -> test -> publish -> MSI (stops on any failure)
 docs/                           BUILD, TEST_RESULTS, KNOWN_LIMITATIONS
 ```
@@ -57,7 +64,7 @@ docs/                           BUILD, TEST_RESULTS, KNOWN_LIMITATIONS
 # Visual Studio 2022 17.12+ with "Desktop development with C++" and ".NET desktop development",
 # .NET 10 SDK, CMake 3.20+
 powershell -ExecutionPolicy Bypass -File tools\build_release.ps1
-# -> artifacts\installer\ArshSSDRecoveryPro-1.0.0-x64.msi
+# -> artifacts\installer\ArshSSDRecoveryPro-1.1.0-x64.msi
 ```
 
 Or open `ArshSSDRecoveryPro.sln`, select **Release | x64**, build, and run
