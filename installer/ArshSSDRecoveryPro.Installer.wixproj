@@ -2,7 +2,7 @@
   <!-- Build with:  dotnet build installer\ArshSSDRecoveryPro.Installer.wixproj -c Release
        after publishing the app to artifacts\publish (see tools\build_release.ps1). -->
   <PropertyGroup>
-    <OutputName>ArshSSDRecoveryPro-1.0.0-x64</OutputName>
+    <OutputName>ArshSSDRecoveryPro-1.1.0-x64</OutputName>
     <Platform>x64</Platform>
     <InstallerPlatform>x64</InstallerPlatform>
     <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\artifacts\publish</PublishDir>
@@ -10,7 +10,13 @@
     <OutputPath>$(MSBuildThisFileDirectory)..\artifacts\installer\</OutputPath>
     <!-- Shortcut ICEs are noisy for per-machine packages; the components above follow the HKCU KeyPath rule. -->
     <SuppressIces>ICE61;ICE38;ICE43;ICE57</SuppressIces>
+    <!-- Compile only this folder's Package.wxs: stray copies in subfolders
+         (e.g. installer\installer\Package.wxs from an upload) must not be picked up. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Package.wxs" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
   </ItemGroup>
