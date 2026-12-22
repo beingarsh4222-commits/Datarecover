@@ -82,6 +82,11 @@
     <ClCompile Include="..\src\common\crc32.cpp" />
     <ClCompile Include="..\src\common\json.cpp" />
     <ClCompile Include="..\src\common\inflate.cpp" />
+    <ClCompile Include="..\src\common\lznt1.cpp" />
+    <ClCompile Include="..\src\fs\lostpart.cpp" />
+    <ClCompile Include="..\src\fs\ext4.cpp" />
+    <ClCompile Include="..\src\fs\hfsplus.cpp" />
+    <ClCompile Include="..\src\fs\apfs_refs.cpp" />
     <ClCompile Include="..\src\io\device.cpp" />
     <ClCompile Include="..\src\fs\partition.cpp" />
     <ClCompile Include="..\src\fs\ntfs.cpp" />

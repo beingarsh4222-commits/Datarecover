@@ -9,6 +9,10 @@
 #include "../fs/fat32.hpp"
 #include "../fs/ntfs.hpp"
 #include "../fs/partition.hpp"
+#include "../fs/lostpart.hpp"
+#include "../fs/ext4.hpp"
+#include "../fs/hfsplus.hpp"
+#include "../fs/apfs_refs.hpp"
 #include "../imaging/imager.hpp"
 #include "../platform/disks.hpp"
 #include "../platform/fileio.hpp"
@@ -123,7 +127,7 @@ static void write_avail(JsonWriter& w, const VerifyResult& v) {
             .kv("first_zero_offset", a.first_zero == UINT64_MAX ? int64_t(-1) : int64_t(a.first_zero));
 }
 
-ARSH_API const char* ARSH_CALL arsh_version(void) { return "ARSH Recovery Engine 1.0.0"; }
+ARSH_API const char* ARSH_CALL arsh_version(void) { return "ARSH Recovery Engine 1.1.0"; }
 ARSH_API void ARSH_CALL arsh_free(char* p) { std::free(p); }
 
 ARSH_API int ARSH_CALL arsh_list_disks(char** out_json) {
@@ -202,6 +206,26 @@ ARSH_API int ARSH_CALL arsh_source_info(arsh_source* src, char** out_json) {
     GUARD_END(out_json)
 }
 
+ARSH_API int ARSH_CALL arsh_find_partitions(arsh_source* src, uint64_t start, uint64_t end, arsh_progress_cb progress,
+                                            void* user, char** out_json) {
+    if (!src || !out_json) return ARSH_E_INVALID_ARG;
+    GUARD_BEGIN
+    if (end == 0 || end > src->dev->size()) end = src->dev->size();
+    if (start >= end) return fail(out_json, ARSH_E_INVALID_ARG, "empty search range");
+    bool cancelled = false;
+    auto found = find_lost_partitions(*src->dev, start, end, wrap(progress, user), &cancelled);
+    JsonWriter w;
+    w.begin_object().key("partitions").begin_array();
+    for (auto& p : found)
+        w.begin_object().kv("offset", p.offset).kv("length", p.length).kv("fs", fs_name(p.fs)).kv("label", p.label)
+            .kv("found_by", p.found_by).kv("in_table", p.in_table).kv("table_index", p.table_index)
+            .kv("overlaps_table", p.overlaps_table).kv("truncated", p.truncated).kv("evidence", p.evidence).end_object();
+    w.end_array().kv("cancelled", cancelled).end_object();
+    *out_json = dup(w.str());
+    return cancelled ? ARSH_E_CANCELLED : ARSH_OK;
+    GUARD_END(out_json)
+}
+
 ARSH_API int ARSH_CALL arsh_read(arsh_source* src, uint64_t offset, void* buf, uint32_t len, uint32_t* out_read) {
     if (!src || !buf || len > (16u << 20)) return ARSH_E_INVALID_ARG;
     if (out_read) *out_read = 0;
@@ -229,8 +253,16 @@ ARSH_API int ARSH_CALL arsh_fs_scan(arsh_source* src, uint64_t voff, uint64_t vl
     sc->base = voff;
     switch (k) {
     case FsKind::NTFS: sc->result = scan_ntfs(*vol, pf); break;
-    case FsKind::FAT32: sc->result = scan_fat32(*vol, pf); break;
+    case FsKind::FAT32:
+    case FsKind::FAT16:
+    case FsKind::FAT12: sc->result = scan_fat(*vol, pf); break;
     case FsKind::ExFAT: sc->result = scan_exfat(*vol, pf); break;
+    case FsKind::Ext4: sc->result = scan_ext4(*vol, pf); break;
+    case FsKind::HFSPlus: sc->result = scan_hfsplus(*vol, pf); break;
+    case FsKind::APFS:
+        return fail(out_summary, ARSH_E_PARSE, describe_apfs(read_apfs_container(*vol)));
+    case FsKind::ReFS:
+        return fail(out_summary, ARSH_E_PARSE, describe_refs(read_refs_boot(*vol)));
     case FsKind::BitLocker:
         return fail(out_summary, ARSH_E_PARSE, "volume is BitLocker-encrypted; unlock it in Windows and scan the unlocked volume");
     default:
@@ -239,9 +271,9 @@ ARSH_API int ARSH_CALL arsh_fs_scan(arsh_source* src, uint64_t voff, uint64_t vl
         catch (const ParseError&) {
             try { sc->result = scan_exfat(*vol, pf); k = FsKind::ExFAT; }
             catch (const ParseError&) {
-                try { sc->result = scan_fat32(*vol, pf); k = FsKind::FAT32; }
+                try { sc->result = scan_fat(*vol, pf); k = sc->result.kind; }
                 catch (const ParseError&) {
-                    return fail(out_summary, ARSH_E_PARSE, "no supported filesystem found (NTFS, FAT32, exFAT); use Deep Scan");
+                    return fail(out_summary, ARSH_E_PARSE, "no supported filesystem found (NTFS, FAT12/16/32, exFAT, ext2/3/4, HFS+); use Deep Scan");
                 }
             }
         }
@@ -262,7 +294,7 @@ ARSH_API int ARSH_CALL arsh_fs_scan(arsh_source* src, uint64_t voff, uint64_t vl
             w.begin_object().kv("index", uint64_t(i)).kv("id", e.id).kv("name", e.name).kv("path", e.path)
                 .kv("is_dir", e.is_dir).kv("deleted", e.deleted).kv("size", e.size).kv("created", e.created)
                 .kv("modified", e.modified).kv("compressed", e.compressed).kv("encrypted", e.encrypted)
-                .kv("alloc_conflict", e.alloc_conflict).kv("assumed_contiguous", e.assumed_contiguous).kv("orphan", e.orphan)
+                .kv("alloc_conflict", e.alloc_conflict).kv("stream", e.is_stream).kv("size_unknown", e.size_unknown).kv("compression_unit", e.compression_unit).kv("assumed_contiguous", e.assumed_contiguous).kv("orphan", e.orphan)
                 .kv("resident", e.resident).kv("verification", verification_name(e.verification)).kv("note", e.note)
                 .kv("type", type_ext(type_from_extension(e.name)));
             write_avail(w, qv);

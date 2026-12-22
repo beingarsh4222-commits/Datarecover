@@ -7,7 +7,7 @@
 
 namespace arsh {
 
-enum class FsKind { Unknown = 0, NTFS, FAT32, ExFAT, FAT16, FAT12, BitLocker, ReFS };
+enum class FsKind { Unknown = 0, NTFS, FAT32, ExFAT, FAT16, FAT12, BitLocker, ReFS, Ext4, HFSPlus, APFS };
 const char* fs_name(FsKind k);
 
 // Byte range on the *volume* device. sparse ranges read as zeros.
@@ -48,7 +48,10 @@ struct FsEntry {
     int64_t created = 0;        // Unix seconds, 0 = unknown
     int64_t modified = 0;
     bool compressed = false;
+    uint32_t compression_unit = 0; // bytes per NTFS LZNT1 compression unit (0 = not decodable / not compressed)
     bool encrypted = false;
+    bool is_stream = false;      // NTFS alternate data stream; name is "file:stream"
+    bool size_unknown = false;   // only the name survived: size and data location are unknown (never "empty")
     bool alloc_conflict = false; // a data cluster is now allocated to another file
     bool assumed_contiguous = false; // FAT/exFAT deleted file without chain
     bool orphan = false;         // parent directory could not be resolved

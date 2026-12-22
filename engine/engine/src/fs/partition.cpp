@@ -1,4 +1,5 @@
 #include "partition.hpp"
+#include "fat32.hpp"
 #include "../common/bytes.hpp"
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,9 @@ const char* fs_name(FsKind k) {
     case FsKind::FAT12: return "FAT12";
     case FsKind::BitLocker: return "BitLocker";
     case FsKind::ReFS: return "ReFS";
+    case FsKind::Ext4: return "ext4";
+    case FsKind::HFSPlus: return "HFS+";
+    case FsKind::APFS: return "APFS";
     default: return "Unknown";
     }
 }
@@ -51,17 +55,29 @@ FsKind detect_filesystem(BlockDevice& dev, uint64_t offset) {
     if (v.equals(3, "EXFAT   ", 8)) return FsKind::ExFAT;
     if (v.equals(3, "-FVE-FS-", 8)) return FsKind::BitLocker;
     if (v.equals(3, "ReFS", 4)) return FsKind::ReFS;
-    if (v.u16le(510) != 0xAA55) return FsKind::Unknown;
+    if (v.equals(32, "NXSB", 4)) return FsKind::APFS;
+    if (v.u16le(510) != 0xAA55) {
+        // ext2/3/4 and HFS+ keep their superblock / volume header at offset 1024.
+        uint8_t sb[512];
+        if (range_within(offset + 1024, 512, dev.size()) && dev.read_at(offset + 1024, sb, 512).status == IoStatus::Ok) {
+            if (sb[0x38] == 0x53 && sb[0x39] == 0xEF) return FsKind::Ext4;
+            if ((sb[0] == 'H' && sb[1] == '+') || (sb[0] == 'H' && sb[1] == 'X')) return FsKind::HFSPlus;
+        }
+        return FsKind::Unknown;
+    }
     uint16_t bps = v.u16le(11);
     uint8_t spc = v.u8(13);
     if (!(bps == 512 || bps == 1024 || bps == 2048 || bps == 4096) || spc == 0 || !is_power_of_two(spc))
         return FsKind::Unknown;
     uint8_t media = v.u8(21);
     if (!(media == 0xF0 || media >= 0xF8) || v.u8(16) == 0 || v.u16le(14) == 0) return FsKind::Unknown;
-    if (v.u16le(22) == 0 && v.u32le(36) != 0 && v.u16le(17) == 0) return FsKind::FAT32;
-    if (v.equals(54, "FAT16", 5)) return FsKind::FAT16;
-    if (v.equals(54, "FAT12", 5)) return FsKind::FAT12;
-    return FsKind::Unknown;
+    // The FAT variant comes from the BPB layout and cluster count, not the (optional) label text.
+    try {
+        Fat32Boot b = parse_fat_boot(s, 512);
+        return b.fat_bits == 32 ? FsKind::FAT32 : b.fat_bits == 16 ? FsKind::FAT16 : FsKind::FAT12;
+    } catch (const ParseError&) {
+        return FsKind::Unknown;
+    }
 }
 
 static const char* mbr_type_name(uint8_t t) {

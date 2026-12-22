@@ -93,6 +93,43 @@ Availability analyze_availability(BlockDevice& vol, const FsEntry& e, const Prog
         a.complete = true;
         return a;
     }
+    if (e.compressed && e.compression_unit) {
+        // Measure the decompressed stream unit by unit.
+        ExtentSource src(vol, e);
+        src.set_tolerant(true);
+        const uint64_t cu = e.compression_unit;
+        std::vector<uint8_t> u(static_cast<size_t>(cu));
+        for (uint64_t k = 0; k < src.unit_count(); ++k) {
+            uint64_t pos = k * cu, n = std::min<uint64_t>(cu, e.size - pos);
+            if (progress && !progress(pos, e.size)) return a;
+            uint64_t alloc = src.unit_allocated(k);
+            a.mapped += alloc ? n : 0;
+            if (alloc == 0) {
+                // A sparse unit inside the allocated range is genuinely empty data;
+                // past the end of the runs it is missing.
+                bool covered = false;
+                uint64_t total = 0;
+                for (const Extent& x : e.extents) total += x.length;
+                covered = pos < total;
+                if (covered) { a.sparse += n; a.mapped += n; } else a.missing += n;
+                prev_zero = false;
+                continue;
+            }
+            uint64_t before = src.unreadable_bytes();
+            if (!src.read(pos, u.data(), size_t(n))) {
+                if (src.device_gone()) { a.device_gone = true; return a; }
+                a.unreadable += n; prev_zero = false; continue;
+            }
+            if (src.unreadable_bytes() != before) { a.unreadable += n; prev_zero = false; continue; }
+            for (uint64_t o = 0; o < n; o += 512) {
+                uint64_t m = std::min<uint64_t>(512, n - o);
+                account_zero(pos + o, m, all_zero(u.data() + o, size_t(m)));
+            }
+        }
+        a.complete = true;
+        if (progress) progress(e.size, e.size);
+        return a;
+    }
     std::vector<uint8_t> buf(1u << 20);
     uint64_t logical = 0;
     for (const Extent& x : e.extents) {
@@ -138,8 +175,9 @@ RecoveryStatus classify(Verification v, const Availability& a, const FsEntry* e,
     RecoveryStatus st;
     const bool conflict = e && e->alloc_conflict;
     const uint64_t present = a.readable_nonzero + a.sparse;
-    if (e && e->encrypted) { st = RecoveryStatus::Unrecoverable; why = "EFS-encrypted data cannot be decrypted"; }
-    else if (e && e->compressed) { st = RecoveryStatus::Unrecoverable; why = "NTFS-compressed data is not supported yet"; }
+    if (e && e->size_unknown) { st = RecoveryStatus::MetadataOnly; why = "only the name survives: size and data location are unknown"; }
+    else if (e && e->encrypted) { st = RecoveryStatus::Unrecoverable; why = "encrypted data cannot be decrypted"; }
+    else if (e && e->compressed && !e->compression_unit && !e->resident) { st = RecoveryStatus::Unrecoverable; why = "NTFS-compressed with an unsupported compression unit size"; }
     else if (a.size == 0) { st = RecoveryStatus::Verified; conf = 100; why = "empty file"; }
     else if (a.mapped == 0) { st = RecoveryStatus::MetadataOnly; why = "only the name and size survive; no data location exists"; }
     else if (a.readable_nonzero == 0 && a.sparse == 0) {
@@ -219,8 +257,13 @@ VerifyResult verify_entry(BlockDevice& vol, const FsEntry& e, bool deep) {
         return r;
     };
     if (e.is_dir) { r.verdict = Verification::NoValidator; r.note = "directory"; return r; }
-    if (e.compressed || e.encrypted) {
-        r.note = e.compressed ? "NTFS compression is not supported for raw recovery" : "EFS-encrypted data cannot be recovered";
+    if (e.size_unknown) {
+        r.avail.complete = true;
+        r.note = e.note.empty() ? "only the name survives" : e.note;
+        return finish(Verification::Unreadable);
+    }
+    if ((e.compressed && !e.compression_unit && !e.resident) || e.encrypted) {
+        r.note = e.encrypted ? "EFS-encrypted data cannot be recovered" : "NTFS compression unit size not supported";
         r.status = classify(Verification::Unsupported, r.avail, &e, &r.confidence, &r.basis);
         r.verdict = Verification::Unsupported;
         return r;
@@ -398,7 +441,9 @@ static RecoveryStatus output_status(RecoverResult& r, uint64_t size, const FsEnt
 RecoverResult recover_entry(BlockDevice& vol, const FsEntry& e, const std::string& dest_dir, const std::string& file_name,
                             const ProgressFn& progress) {
     if (e.is_dir) { RecoverResult r; r.error = "is a directory"; return r; }
-    if (e.compressed || e.encrypted) { RecoverResult r; r.error = "compressed/encrypted NTFS data is not supported"; return r; }
+    if (e.size_unknown) { RecoverResult r; r.error = "only the name survives; there is no data to recover"; r.status = RecoveryStatus::MetadataOnly; return r; }
+    if (e.encrypted) { RecoverResult r; r.error = "encrypted data cannot be decrypted"; return r; }
+    if (e.compressed && !e.compression_unit && !e.resident) { RecoverResult r; r.error = "NTFS compression unit size not supported"; return r; }
     ExtentSource src(vol, e);
     src.set_tolerant(true);
     RecoverResult r = write_recovered(src, e.size, dest_dir, file_name, type_from_extension(e.name), progress);

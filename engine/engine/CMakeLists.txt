@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ArshRecoveryEngine VERSION 1.0.0 LANGUAGES CXX)
+project(ArshRecoveryEngine VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,11 @@ set(ENGINE_SOURCES
     src/common/crc32.cpp
     src/common/json.cpp
     src/common/inflate.cpp
+    src/common/lznt1.cpp
+    src/fs/lostpart.cpp
+    src/fs/ext4.cpp
+    src/fs/hfsplus.cpp
+    src/fs/apfs_refs.cpp
     src/io/device.cpp
     src/fs/partition.cpp
     src/fs/ntfs.cpp
@@ -81,6 +86,9 @@ if(ARSH_BUILD_TESTS)
         tests/test_carver.cpp
         tests/test_recovery.cpp
     tests/test_accuracy.cpp
+    tests/test_phase2.cpp
+    tests/test_phase4.cpp
+    tests/test_phase5.cpp
         tests/test_imaging.cpp
         tests/test_capi.cpp
         src/capi/capi.cpp
